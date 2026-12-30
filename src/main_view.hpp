@@ -418,7 +418,7 @@ inline void App::paint() {
 
     float sx = dx + 16.f;
     float cw = dw - 32.f;
-    float content = 519.f + 30.f * std::max<size_t>(1, scanned.asrModels.size());
+    float content = 532.f + 30.f * std::max<size_t>(1, scanned.asrModels.size());
     drawerMax = std::max(0.f, content - H);
     drawerScroll = std::min(drawerScroll, drawerMax);
     float sy = 14.f - drawerScroll;
@@ -592,7 +592,7 @@ inline void App::paint() {
     d2d.drawCenteredIconLabel(opnRc, "folder", 14.f, L"打开目录", 12.f, 400, theme.textPrimary, 6.f);
 
     // 5) GestureDuo / SnapKit unified 40px Developer Card at bottom of drawer
-    float devY = H + drawerMax - drawerScroll - 72.f;
+    float devY = std::max(sy + 48.f, H + drawerMax - drawerScroll - 72.f);
     D2D1_RECT_F aboutRc = D2D1::RectF(sx, devY, sx + cw, devY + 40.f);
     d2d.fillRR(aboutRc, 6.f, theme.surfaceCard);
     d2d.drawRR(aboutRc, 6.f, theme.strokeSubtle, 1.f);
