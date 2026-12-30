@@ -7,7 +7,7 @@ param(
   [switch]$Test,
   [switch]$Smoke,
   [switch]$Package,
-  [string]$Version = "v1.0.5",
+  [string]$Version = "v1.0.6",
   [switch]$Regression,
   [switch]$DeviceCheck,
   [string]$LlvmDir = "D:\Programs\llvm-mingw-20261215-ucrt-x86_64",
@@ -158,4 +158,26 @@ if ($Package) {
   Compress-Archive -Path "$pkgDir\*" -DestinationPath $zipPath -CompressionLevel Optimal
   $zInfo = Get-Item $zipPath
   Write-Host ("[PASS] Release bundle ready: {0} ({1:N2} MiB)" -f $zInfo.FullName, ($zInfo.Length / 1MB))
+}
+
+if ($Package) {
+  $z=[IO.Compression.ZipFile]::OpenRead($zipPath)
+  try {
+    if ($z.Entries.Count -ne $allowed.Count) { throw "Unexpected archive size" }
+    $remaining=@($allowed)
+    foreach ($e in $z.Entries) {
+      $key=$e.FullName.Replace('/','\')
+      if ($key -notin $remaining) { throw "Unexpected or duplicate archive entry: $key" }
+      $remaining=@($remaining | Where-Object {$_ -ne $key})
+      $stream=$e.Open()
+      try {
+        if ((Get-FileHash -InputStream $stream).Hash -ne (Get-FileHash -LiteralPath (Join-Path $projDir $key)).Hash) {
+          throw "Archive mismatch: $key"
+        }
+      } finally { $stream.Dispose() }
+    }
+  } finally { $z.Dispose() }
+  $hash=(Get-FileHash -LiteralPath $zipPath).Hash
+  "$hash  $pkgName.zip" | Set-Content -LiteralPath "$zipPath.sha256" -Encoding ascii
+  Write-Host "[PASS] Archive checked against project files: $hash"
 }

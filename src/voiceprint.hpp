@@ -146,10 +146,17 @@ inline const FilterBank80 &sharedFilterBank() {
 
 // ── Dynamic ONNX Runtime Voiceprint Engine (zero static ORT dependency) ─────
 struct SpeakerStats {
-  size_t total = 0, extracted = 0, labeled = 0, skippedShort = 0, errors = 0, speakers = 0;
+  size_t total = 0, extracted = 0, labeled = 0, skippedShort = 0, errors = 0, speakers = 0, truncated = 0,
+         limited = 0, changes = 0;
   double seconds = 0, covered = 0;
-  int percent() const { return seconds > 0 ? int(100 * std::min(1., covered / seconds) + 0.00001) : 0; }
-  bool complete() const { return total && !errors && (labeled + skippedShort) == total; }
+  int percent() const {
+    if (!(seconds > 0))
+      return 0;
+    double ratio = covered / seconds;
+    return ratio >= 1. - 1.e-10 ? 100 : std::clamp(int(100 * ratio + 1.e-8), 0, 99);
+  }
+  int eligiblePercent() const { return total > skippedShort ? int(100 * labeled / (total - skippedShort)) : -1; }
+  bool complete() const { return total && !errors && labeled == total && percent() == 100; }
 };
 class VoiceprintEngine {
 public:
@@ -344,6 +351,7 @@ public:
       double t0 = 0.0;
       double t1 = 0.0;
       int cluster = -1;
+      double actual = 0;
     };
 
     std::vector<Seg> segs;
@@ -361,6 +369,8 @@ public:
       return false;
     };
 
+    for (auto &word : words)
+      word.speakerId = 0;
     for (size_t i = 0; i < words.size(); ++i) {
       const auto &w = words[i];
       if (w.text == "\n" || w.text == "\n\n") {
@@ -402,8 +412,11 @@ public:
     std::vector<float> pcm, emb;
     stats.total = segs.size();
     size_t done = 0;
-    for (auto &seg : segs) {
-      progress = 0.95f * float(done++) / segs.size();
+    // At most one segment per word. No reallocation during a split.
+    segs.reserve(words.size());
+    while (done < segs.size()) {
+      auto &seg = segs[done++];
+      progress = 0.95f * float(seg.startIdx) / words.size();
       stats.seconds += std::max(0., seg.t1 - seg.t0);
       if (cancel)
         return 0;
@@ -413,11 +426,47 @@ public:
         ++stats.skippedShort;
         continue;
       }
-      size_t readEnd = std::min(end, begin + 16000 * 12);
-      if (!read(begin, readEnd, pcm) || !extractEmbedding(pcm.data(), pcm.size(), emb)) {
+      if (end - begin > 192000 || !read(begin, end, pcm) || !usableVoiceWindow(end - begin, pcm.size()) ||
+          !extractEmbedding(pcm.data(), pcm.size(), emb)) {
         ++stats.errors;
         continue;
       }
+      seg.actual = std::min(std::max(0., seg.t1 - seg.t0), double(pcm.size()) / 16000.);
+      bool shorter = pcm.size() < end - begin;
+      // Probe two independent portions, then split at a word boundary only when dissimilar.
+      if (!shorter && pcm.size() >= 48000 && seg.endIdx > seg.startIdx + 1 && !cancel) {
+        size_t at = seg.startIdx + 1;
+        double middle = seg.t0 + seg.actual * 0.5;
+        for (size_t j = at + 1; j < seg.endIdx; ++j)
+          if (std::abs(words[j].start - middle) < std::abs(words[at].start - middle))
+            at = j;
+        double boundary = words[at].start;
+        auto n = std::llround((boundary - seg.t0) * 16000);
+        if (n >= 20000 && n + 20000 <= int64_t(pcm.size())) {
+          std::vector<float> left, right;
+          if (extractEmbedding(pcm.data(), size_t(n), left) && !cancel &&
+              extractEmbedding(pcm.data() + n, pcm.size() - n, right) && left.size() == right.size()) {
+            double sim = 0;
+            for (size_t j = 0; j < left.size(); ++j)
+              sim += left[j] * right[j];
+            if (sim < 0.42) {
+              Seg tail{at, seg.endIdx, boundary, seg.t1, -1};
+              seg.endIdx = at;
+              seg.t1 = boundary;
+              seg.actual = std::max(0., boundary - seg.t0);
+              shorter = false;
+              emb = std::move(left);
+              segs.insert(segs.begin() + done, tail);
+              ++stats.total;
+              ++stats.changes;
+              stats.seconds -= std::max(0., tail.t1 - tail.t0);
+              // The right window is still cached for the next iteration.
+            }
+          }
+        }
+      }
+      if (shorter)
+        ++stats.truncated;
       ++stats.extracted;
       double best = simThreshold;
       size_t id = clusters.size();
@@ -434,12 +483,14 @@ public:
         }
       }
       if (id == clusters.size()) {
-        if (end - begin < 12800) {
+        if (seg.actual < 0.8) {
           ++stats.skippedShort;
           continue; // brief interjections cannot seed a new identity
         }
-        if (clusters.size() >= 64)
+        if (clusters.size() >= 64) {
+          ++stats.limited;
           continue;
+        }
         clusters.push_back({std::vector<double>(emb.size()), 0});
       }
       auto &c = clusters[id];
@@ -493,7 +544,7 @@ public:
     for (auto &seg : segs)
       if (seg.cluster > 0) {
         seg.cluster = labels[seg.cluster - 1];
-        stats.covered += std::max(0., seg.t1 - seg.t0);
+        stats.covered += seg.actual;
         ++stats.labeled;
       }
     // Write back speakerId to TimedWords

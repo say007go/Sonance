@@ -61,6 +61,60 @@ struct App {
   bool settingsOpen = false;
   float drawerScroll = 0, drawerMax = 0;
   bool preparing = false;
+  bool checkingModel = false;
+  std::thread modelThread;
+  struct ModelJob {
+    std::wstring path, ext, name, dst, tmp;
+    bool replace = false;
+  };
+  std::deque<ModelJob> jobs;
+  std::wstring deferredAudio;
+  bool modelError = false;
+  static constexpr UINT modelDone = WM_APP + 111;
+  static constexpr UINT recoveryDone = WM_APP + 112;
+  std::thread recoveryThread;
+  std::atomic<bool> stopRecovery{false};
+  std::vector<std::pair<std::wstring, std::wstring>> recoveredDrafts;
+  bool recoveredAudio = false, recoveryError = false;
+  bool documentChanged = false;
+  FILETIME recoveryCutoff{};
+#ifdef SONANCE_QA
+  bool injectRestartFailure = false, injectImportException = false;
+#endif
+  void cancelPreparedFiles() {
+    capture.stop();
+    wavWriter.close();
+    for (auto &part : wavWriter.parts()) {
+      if (DeleteFileW(part.c_str()))
+        DeleteFileW((part + L".sonance.pending").c_str());
+    }
+    if (!preparingStem.empty())
+      DeleteFileW((preparingStem + L".wav.sonance.parts").c_str());
+    engine.endSession();
+  }
+  void failLive() {
+    std::lock_guard<std::mutex> guard(pcmMtx);
+    liveFailed = true;
+    missedLive = true;
+    liveOverrun = false;
+    while (!pcmQueue.empty())
+      pcmQueue.pop();
+    PostMessageW(hwnd, WM_APP_UPDATE_UI, 0, 0);
+  }
+  template <class Work, class Failure> void launch(std::thread &thread, Work task, Failure fail) {
+    try {
+      thread = std::thread([task = std::move(task), fail]() mutable {
+        try {
+          task();
+        } catch (...) {
+          fail();
+        }
+      });
+    } catch (...) {
+      fail();
+    }
+  }
+
   std::atomic<bool> abortPrepare{false};
   std::wstring preparingStem;
   bool saveOnClose = false;
@@ -88,24 +142,30 @@ struct App {
     if (cfg.save(configPath))
       return true;
     // An unrelated preference must not rewrite strings still read by a worker.
-    auto restore=[](auto &value,const auto &previous) {
-      if (value!=previous) value=previous;
+    auto restore = [](auto &value, const auto &previous) {
+      if (value != previous)
+        value = previous;
     };
-    restore(cfg.theme,old.theme);
-    restore(cfg.source,old.source);
-    restore(cfg.micDenoise,old.micDenoise);
-    restore(cfg.hotkeyMod,old.hotkeyMod);
-    restore(cfg.hotkeyVk,old.hotkeyVk);
-    restore(cfg.lang,old.lang);
-    restore(cfg.modelFile,old.modelFile);
-    restore(cfg.voiceprintEnabled,old.voiceprintEnabled);
-    restore(cfg.saveDir,old.saveDir);
+    restore(cfg.theme, old.theme);
+    restore(cfg.source, old.source);
+    restore(cfg.micDenoise, old.micDenoise);
+    restore(cfg.hotkeyMod, old.hotkeyMod);
+    restore(cfg.hotkeyVk, old.hotkeyVk);
+    restore(cfg.lang, old.lang);
+    restore(cfg.modelFile, old.modelFile);
+    restore(cfg.voiceFile, old.voiceFile);
+    restore(cfg.voiceprintEnabled, old.voiceprintEnabled);
+    restore(cfg.saveDir, old.saveDir);
     showToast(L"设置未写入磁盘，已恢复原设置");
     return false;
   }
 
   void changeHotkey(UINT mod, UINT vk) {
     capturingHotkey = false;
+    if (vk == VK_F12 || (vk >= 160 && vk <= 165)) {
+      showToast(L"该按键不可用，请换一个组合键");
+      return;
+    }
     if (cfg.hotkeyMod == mod && cfg.hotkeyVk == vk) {
       registerGlobalHotkey();
       return;
@@ -224,6 +284,7 @@ struct App {
       DeleteFileW(draftPath.c_str());
     speakerSummary.clear();
     speakerDetail.clear();
+    documentChanged = true;
     stem = path;
     savedPath.clear();
     draftPath = path + L".sonance.draft";
@@ -235,56 +296,108 @@ struct App {
     updateEditScrollbar();
   }
 
-  void recoverDraft(bool automatic = false) {
-    auto current = cfg.resolvedSaveDir(exeDir);
+  bool manualRecovery = false;
+  void readRecovery(const std::wstring &current) {
     std::istringstream index(readTextFileW(exeDir + L"\\sonance.recovery"));
     std::vector<std::wstring> dirs{current};
     std::string line;
     while (std::getline(index, line)) {
       if (!line.empty() && line.back() == '\r')
         line.pop_back();
-      auto folder = utf8ToWide(line);
-      if (!folder.empty() && folder != current && dirExistsW(folder))
-        dirs.push_back(folder);
+      auto path = utf8ToWide(line);
+      if (!manualRecovery && !path.empty() && std::find(dirs.begin(), dirs.end(), path) == dirs.end())
+        dirs.push_back(path);
     }
-    for (auto &folder : dirs)
-      scanRecovery(folder + L"\\", automatic);
-  }
-  void scanRecovery(const std::wstring &dir, bool automatic) {
-    WIN32_FIND_DATAW fd{};
-    HANDLE pending = FindFirstFileW((dir + L"*.wav.sonance.pending").c_str(), &fd);
-    if (pending != INVALID_HANDLE_VALUE) {
-      do {
-        auto path = dir + fd.cFileName;
-        path.resize(path.size() - wcslen(L".sonance.pending"));
-        showToast(recoverRecording(path) ? L"已恢复中断录音，可从保存目录导入" : L"录音恢复失败，请检查保存目录");
-      } while (FindNextFileW(pending, &fd));
-      FindClose(pending);
-    }
-    if (dirty)
-      return;
-    HANDLE h = FindFirstFileW((dir + L"*.sonance.draft").c_str(), &fd);
-    if (h == INVALID_HANDLE_VALUE)
-      return;
-    do {
-      auto path = dir + fd.cFileName;
-      auto text = utf8ToWide(readTextFileW(path));
-      if (text.empty())
-        continue;
-      if (automatic ||
-          MessageBoxW(hwnd, (L"发现未保存文稿，是否恢复？\n" + path).c_str(), L"声映", MB_YESNO) == IDYES) {
-        stem = path.substr(0, path.size() - wcslen(L".sonance.draft"));
-        draftPath = path;
-        SetWindowTextW(editHwnd, text.c_str());
-        dirty = true;
-        draftChanged = false;
+    for (auto folder : dirs) {
+      if (stopRecovery)
         break;
+      if (!manualRecovery &&
+          (folder.size() < 3 || folder[1] != L':' || GetDriveTypeW(folder.substr(0, 3).c_str()) != DRIVE_FIXED))
+        continue;
+      folder += L"\\";
+      for (bool audio : {true, false}) {
+        WIN32_FIND_DATAW fd{};
+        HANDLE h = FindFirstFileW((folder + (audio ? L"*.wav.sonance.pending" : L"*.sonance.draft")).c_str(), &fd);
+        if (h == INVALID_HANDLE_VALUE)
+          continue;
+        struct Guard {
+          HANDLE h;
+          ~Guard() { FindClose(h); }
+        } guard{h};
+        do {
+          if (stopRecovery)
+            return;
+          if (CompareFileTime(&fd.ftCreationTime, &recoveryCutoff) >= 0)
+            continue;
+          if (fd.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT))
+            continue;
+          auto path = folder + fd.cFileName;
+          if (audio) {
+            path.resize(path.size() - wcslen(L".sonance.pending"));
+            if (!recoverRecording(path))
+              recoveryError = true;
+            else
+              recoveredAudio = true;
+          } else {
+            auto text = utf8ToWide(readTextFileW(path));
+            if (!text.empty())
+              recoveredDrafts.emplace_back(path, std::move(text));
+          }
+        } while (FindNextFileW(h, &fd));
       }
-    } while (FindNextFileW(h, &fd));
-    FindClose(h);
+    }
+  }
+  void acceptRecovery(bool automatic) {
+    if (recoveryError)
+      showToast(L"部分文件无法恢复，请检查原目录");
+    else if (recoveredAudio)
+      showToast(L"已修复中断录音，可重新导入");
+    if (manualRecovery && !recoveredAudio && !recoveryError && recoveredDrafts.empty())
+      showToast(L"当前目录未发现可恢复的文稿或录音");
+    if (!dirty && !documentChanged && state == AppState::Idle && !preparing && !closePending && !prompting) {
+      prompting = true;
+      for (auto &item : recoveredDrafts) {
+        auto &path = item.first;
+        if (automatic || MessageBoxW(hwnd, (L"恢复未保存文稿？\n" + path).c_str(), L"声映", MB_YESNO) == IDYES) {
+          stem = path.substr(0, path.size() - wcslen(L".sonance.draft"));
+          draftPath = path;
+          SetWindowTextW(editHwnd, item.second.c_str());
+          dirty = true;
+          draftChanged = false;
+          break;
+        }
+      }
+      prompting = false;
+    }
+    recoveredDrafts.clear();
+    manualRecovery = false;
+  }
+  void recoverDraft(bool automatic = false, bool manual = false) {
+    if (recoveryThread.joinable()) {
+      showToast(L"正在检查恢复目录");
+      return;
+    }
+    manualRecovery = manual;
+    recoveredAudio = recoveryError = false;
+    auto dir = cfg.resolvedSaveDir(exeDir);
+    GetSystemTimePreciseAsFileTime(&recoveryCutoff);
+    if (automatic) {
+      readRecovery(dir);
+      acceptRecovery(true);
+      return;
+    }
+    launch(
+        recoveryThread,
+        [this, dir] {
+          readRecovery(dir);
+          PostMessageW(hwnd, recoveryDone, 0, 0);
+        },
+        [this] {
+          recoveryError = true;
+          PostMessageW(hwnd, recoveryDone, 0, 0);
+        });
   }
 
-  // Background ASR streaming queue
   std::mutex pcmMtx;
   std::condition_variable pcmCv;
   std::queue<std::array<float, 320>> pcmQueue;
@@ -376,6 +489,8 @@ struct App {
     engine.unload();
     vpEngine.unload();
     scanned = scanModelsDir(modelsDir);
+    std::sort(scanned.voiceprintModels.begin(), scanned.voiceprintModels.end(),
+              [](const auto &a, const auto &b) { return a.filePath < b.filePath; });
     if (!scanned.asrModels.empty()) {
       bool found = false;
       for (const auto &m : scanned.asrModels) {
@@ -408,12 +523,19 @@ struct App {
     return scanned.asrModels.empty() ? nullptr : &scanned.asrModels.front();
   }
 
+  size_t voiceIndex() const {
+    for (size_t i = 0; i < scanned.voiceprintModels.size(); ++i)
+      if (wideToUtf8(scanned.voiceprintModels[i].displayName) == cfg.voiceFile)
+        return i;
+    return 0;
+  }
+
   bool ensureVoiceprintLoaded(std::string &errOut) {
-    if (scanned.voiceprintModels.empty() || !scanned.voiceprintModels.front().runtimeReady) {
+    if (scanned.voiceprintModels.empty() || !scanned.voiceprintModels[voiceIndex()].runtimeReady) {
       errOut = "未检测到声纹模型或 onnxruntime.dll";
       return false;
     }
-    const auto &vp = scanned.voiceprintModels.front();
+    const auto &vp = scanned.voiceprintModels[voiceIndex()];
     if (vpEngine.isLoaded() && vpEngine.loadedModel() == vp.filePath)
       return true;
     std::wstring dllPath = modelsDir + L"\\onnxruntime.dll";
@@ -434,10 +556,14 @@ struct App {
     auto &s = speakerStats;
     speakerSummary = (success ? L"" : std::wstring(L"部分 · ")) + std::to_wstring(s.speakers) + L"人 · " +
                      std::to_wstring(s.percent()) + L"%";
-    speakerDetail = L"说话人：" + std::to_wstring(s.speakers) + L"\n语音时长覆盖率：" + std::to_wstring(s.percent()) +
-                    L"%\n总片段：" + std::to_wstring(s.total) + L"\n成功提取：" + std::to_wstring(s.extracted) +
-                    L"\n未标注：" + std::to_wstring(s.total - s.labeled) + L"\n读取或推理失败：" +
-                    std::to_wstring(s.errors);
+    auto eligible = s.eligiblePercent();
+    speakerDetail =
+        L"说话人：" + std::to_wstring(s.speakers) + L"\n语音时长覆盖率：" + std::to_wstring(s.percent()) +
+        L"%\n有效片段标注率：" + (eligible < 0 ? std::wstring(L"无有效片段") : std::to_wstring(eligible) + L"%") +
+        L"\n总片段：" + std::to_wstring(s.total) + L"  已标注：" + std::to_wstring(s.labeled) + L"\n短片段跳过：" +
+        std::to_wstring(s.skippedShort) + L"  末尾不足：" + std::to_wstring(s.truncated) + L"\n读取或推理失败：" +
+        std::to_wstring(s.errors) + L"  超出分类上限：" + std::to_wstring(s.limited) + L"\n声纹变化分段：" +
+        std::to_wstring(s.changes) + L"\n覆盖率不代表身份识别准确率。";
     if (!s.total) {
       speakerSummary = L"声纹不可用";
       speakerDetail = L"模型不可用或无有效语音";
@@ -522,6 +648,21 @@ struct App {
   }
   void copyTranscript() { copyText(readEditTextW(), L"已复制全文到剪贴板"); }
   void copyWechat() { copyText(L"say007go", L"已复制微信号：say007go"); }
+
+  bool saveSnapshot() {
+    if ((state != AppState::Recording && state != AppState::Paused) || stem.empty())
+      return false;
+    auto text = readEditTextW();
+    if (text.empty()) {
+      showToast(L"尚无可导出的文字");
+      return false;
+    }
+    text.erase(std::remove(text.begin(), text.end(), L'\r'), text.end());
+    auto path = availableStem(stem + L"_实时快照") + L".md";
+    bool ok = writeTextFileAtomicW(path, wideToUtf8(text), false);
+    showToast(ok ? L"已另存实时快照，正式稿仍需停录后保存" : L"快照写入失败，请检查目录");
+    return ok;
+  }
 
   bool saveTranscriptMd() {
     if ((state != AppState::Idle && state != AppState::Done) || preparing)
@@ -611,20 +752,91 @@ struct App {
     auto tzf = ext == L".tzf" ? tmp : model ? model->filePath : L"";
     auto vad = ext == L".onnx" ? tmp : scanned.vadPath;
     auto para = ext == L".tpar" ? tmp : scanned.paraPath;
+    // A first install can supply the VAD and recognition model in the same drop.
+    for (const auto &pending : jobs) {
+      if (tzf.empty() && pending.ext == L".tzf")
+        tzf = pending.path;
+      if (vad.empty() && pending.ext == L".onnx") {
+        auto lower = pending.name;
+        std::transform(lower.begin(), lower.end(), lower.begin(), ::towlower);
+        if (lower.find(L"vad") != std::wstring::npos)
+          vad = pending.path;
+      }
+    }
     TinyAsrEngine trial;
     return !tzf.empty() && !vad.empty() && trial.load(tzf, vad, para, 2, error) &&
            trial.startSession(cfg.lang, error);
   }
 
+  void nextModel() {
+    if (jobs.empty()) {
+      checkingModel = false;
+      rescanModels();
+      showToast(modelError ? L"部分模型未通过验证，原文件保留" : L"模型导入完成");
+      auto audio = std::move(deferredAudio);
+      deferredAudio.clear();
+      if (!audio.empty())
+        startImportFile(audio);
+      return;
+    }
+    checkingModel = true;
+    auto job = jobs.front();
+    showToast(L"正在后台检查模型…");
+    launch(
+        modelThread,
+        [this, job] {
+          bool copied = getFileSizeW(job.path) > 0 && CopyFileW(job.path.c_str(), job.tmp.c_str(), TRUE);
+          bool valid = false;
+          if (copied) {
+            try {
+              valid = validateModel(job.tmp, job.ext, job.name);
+            } catch (...) {
+              valid = false;
+            }
+          }
+          PostMessageW(hwnd, modelDone, valid, copied);
+        },
+        [this] { PostMessageW(hwnd, modelDone, 0, 0); });
+  }
+  void finishModel(bool valid, bool copied) {
+    if (modelThread.joinable())
+      modelThread.join();
+    if (jobs.empty())
+      return;
+    auto job = jobs.front();
+    jobs.pop_front();
+    bool installed = false;
+    if (valid && !closePending) {
+      engine.unload();
+      vpEngine.unload();
+      installed = MoveFileExW(job.tmp.c_str(), job.dst.c_str(), job.replace ? MOVEFILE_REPLACE_EXISTING : 0);
+    }
+    if (!installed) {
+      if (copied)
+        DeleteFileW(job.tmp.c_str());
+      modelError = true;
+    }
+    if (closePending) {
+      jobs.clear();
+      deferredAudio.clear();
+      checkingModel = false;
+      PostMessageW(hwnd, WM_CLOSE, 0, 0);
+      return;
+    }
+    if (installed && !jobs.empty())
+      rescanModels();
+    nextModel();
+  }
+
   void handleDropFiles(HDROP hDrop) {
-    if (prompting || closePending) {
+    if (prompting || closePending || checkingModel) {
       DragFinish(hDrop);
       return;
     }
     UINT count = DragQueryFileW(hDrop, 0xFFFFFFFF, nullptr, 0);
     bool isBusy = preparing || (state == AppState::Recording || state == AppState::Paused ||
                                 state == AppState::Refining || state == AppState::Importing);
-    bool copiedModel = false;
+    modelError = false;
     bool skippedModelBusy = false;
     std::wstring audioToImport;
     unsigned audioCount = 0;
@@ -649,7 +861,8 @@ struct App {
         auto dst = modelsDir + L"\\" + fname;
         if (!_wcsicmp(dst.c_str(), path.c_str()))
           continue;
-        if (fileExistsW(dst)) {
+        bool replacing = fileExistsW(dst);
+        if (replacing) {
           prompting = true;
           int answer = MessageBoxW(hwnd, (L"覆盖现有模型？\n" + fname).c_str(), L"声映", MB_YESNO | MB_DEFBUTTON2);
           prompting = false;
@@ -657,26 +870,7 @@ struct App {
             continue;
         }
         auto tmp = dst + L".incoming." + std::to_wstring(GetTickCount64());
-        std::wstring lowerName = fname;
-        std::transform(lowerName.begin(), lowerName.end(), lowerName.begin(), ::towlower);
-        if (getFileSizeW(path) > 0 && CopyFileW(path.c_str(), tmp.c_str(), TRUE)) {
-          bool valid = validateModel(tmp, ext, fname);
-          if (!valid && (fileExistsW(dst) || scanned.hasRunnableAsr() ||
-                         (ext == L".onnx" && lowerName.find(L"vad") == std::wstring::npos))) {
-            DeleteFileW(tmp.c_str());
-            showToast(L"模型未通过试加载，原文件已保留");
-            continue;
-          }
-          engine.unload();
-          vpEngine.unload();
-          if (MoveFileExW(tmp.c_str(), dst.c_str(), MOVEFILE_REPLACE_EXISTING))
-            copiedModel = true;
-          else {
-            DeleteFileW(tmp.c_str());
-            showToast(L"模型替换失败");
-          }
-        } else
-          showToast(L"模型导入失败");
+        jobs.push_back({path, ext, fname, dst, tmp, replacing});
       } else if (ext == L".dll") {
         showToast(L"请手动将可信的运行库放入模型目录");
       } else if (ext == L".wav" || ext == L".mp3" || ext == L".m4a" || ext == L".flac" || ext == L".wma" ||
@@ -690,9 +884,10 @@ struct App {
 
     if (skippedModelBusy) {
       showToast(L"录制或转写中已锁定模型，请完成后再导入");
-    } else if (copiedModel) {
-      rescanModels();
-      showToast(L"已导入模型文件到 models\\ 目录");
+    } else if (!jobs.empty()) {
+      deferredAudio = audioToImport;
+      nextModel();
+      return;
     }
     if (!audioToImport.empty()) {
       startImportFile(audioToImport);
@@ -717,14 +912,14 @@ struct App {
       showToast(L"正在取消准备…");
       return;
     }
-    if (preparing || prompting || closePending)
+    if (preparing || prompting || closePending || checkingModel)
       return;
     if (id.empty())
       return;
     const auto old = cfg;
     bool busy = state == AppState::Recording || state == AppState::Paused || state == AppState::Refining ||
                 state == AppState::Importing;
-    if (busy && (id == "btn_refresh_models" || id == "btn_toggle_vp" || id == "btn_lang" ||
+    if (busy && (id == "next_voice" || id == "btn_refresh_models" || id == "btn_toggle_vp" || id == "btn_lang" ||
                  id.rfind("sel_asr_", 0) == 0 || id.rfind("src_", 0) == 0))
       return;
     if (id == "speaker_detail") {
@@ -797,6 +992,8 @@ struct App {
       showToast(L"正在停止精修…");
     } else if (id == "btn_copy") {
       copyTranscript();
+    } else if (id == "snapshot") {
+      saveSnapshot();
     } else if (id == "btn_save") {
       saveTranscriptMd();
     } else if (id == "btn_open_models") {
@@ -815,6 +1012,13 @@ struct App {
         showToast(L"已切换语音模型：" + scanned.asrModels[idx].displayName);
         InvalidateRect(hwnd, nullptr, FALSE);
       }
+    } else if (id == "next_voice" && scanned.voiceprintModels.size() > 1) {
+      auto &vp = scanned.voiceprintModels[(voiceIndex() + 1) % scanned.voiceprintModels.size()];
+      cfg.voiceFile = wideToUtf8(vp.displayName);
+      if (persist(old)) {
+        vpEngine.unload();
+        showToast(L"声纹模型：" + vp.displayName);
+      }
     } else if (id == "btn_toggle_vp") {
       cfg.voiceprintEnabled = !cfg.voiceprintEnabled;
       if (!persist(old))
@@ -832,6 +1036,15 @@ struct App {
       SetFocus(hwnd);
       capturingHotkey = true;
       InvalidateRect(hwnd, nullptr, FALSE);
+    } else if (id == "recover_current") {
+      if (state != AppState::Idle || dirty || documentChanged) {
+        showToast(L"请在启动后、开始新任务前检查恢复目录");
+        return;
+      }
+      settingsOpen = false;
+      updateEditVisibility();
+      showToast(L"正在检查当前保存目录…");
+      recoverDraft(false, true);
     } else if (id == "set_savedir") {
       if ((state == AppState::Idle || state == AppState::Done) && !dirty)
         pickSaveDirDialog();
@@ -851,7 +1064,7 @@ struct App {
 
 App *gApp = nullptr;
 
-LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+LRESULT handleWindowMessage(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
   if (!gApp)
     return DefWindowProcW(hwnd, msg, wp, lp);
 
@@ -974,7 +1187,8 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     break;
   }
   case WM_HOTKEY: {
-    if (!gApp->closePending && (int)wp == gApp->activeHotkey && !gApp->capturingHotkey && !gApp->prompting) {
+    if (!gApp->checkingModel && !gApp->closePending && (int)wp == gApp->activeHotkey && !gApp->capturingHotkey &&
+        !gApp->prompting) {
       if (gApp->preparing)
         gApp->abortPrepare = true;
       else if (gApp->state == AppState::Recording || gApp->state == AppState::Paused)
@@ -1007,6 +1221,9 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       gApp->draft();
     if (wp == 5 && gApp->analyzing && !IsIconic(hwnd))
       InvalidateRect(hwnd, nullptr, FALSE);
+    if (wp == TIMER_UI_TICK && gApp->capture.failed &&
+        (gApp->state == AppState::Recording || gApp->state == AppState::Paused))
+      SendMessageW(hwnd, WM_APP + 113, 0, 0);
     if (wp == TIMER_UI_TICK && !IsIconic(hwnd)) {
       unsigned missing = gApp->capture.missing.load();
       if (missing != gApp->lastMissing) {
@@ -1033,21 +1250,24 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     InvalidateRect(hwnd, nullptr, FALSE);
     return 0;
   }
+  case App::modelDone:
+    gApp->finishModel(wp != 0, lp != 0);
+    return 0;
+  case App::recoveryDone:
+    if (gApp->recoveryThread.joinable())
+      gApp->recoveryThread.join();
+    gApp->acceptRecovery(false);
+    return 0;
   case WM_APP_PREPARED:
-    if (!gApp->preparing || !gApp->prepareThread.joinable())
+    if (!gApp->preparing)
       return 0;
-    gApp->prepareThread.join();
+    if (gApp->prepareThread.joinable())
+      gApp->prepareThread.join();
     KillTimer(hwnd, 4);
     gApp->preparing = false;
     if (!wp || gApp->abortPrepare) {
       if (wp) {
-        gApp->capture.stop();
-        gApp->wavWriter.close();
-        for (const auto &p : gApp->wavWriter.parts())
-          DeleteFileW(p.c_str());
-        if (!gApp->preparingStem.empty())
-          DeleteFileW((gApp->preparingStem + L".wav.sonance.parts").c_str());
-        gApp->engine.endSession();
+        gApp->cancelPreparedFiles();
       }
       if (gApp->closePending)
         PostMessageW(hwnd, WM_CLOSE, 0, 0);
@@ -1059,7 +1279,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       gApp->newDocument(gApp->preparingStem);
       gApp->state = AppState::Recording;
       gApp->asrRunning = true;
-      gApp->asrThread = std::thread([] { gApp->asrStreamLoop(); });
+      gApp->launch(gApp->asrThread, [] { gApp->asrStreamLoop(); }, [] { gApp->failLive(); });
       SetTimer(hwnd, TIMER_UI_TICK, 100, nullptr);
       if (gApp->diskError)
         gApp->stopRecording();
@@ -1067,6 +1287,10 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         gApp->showToast(L"录音已开始");
     }
     gApp->updateLayout();
+    return 0;
+  case WM_APP + 113:
+    gApp->stopRecording();
+    gApp->showToast(L"采集异常，已停止并保留现有音频");
     return 0;
   case WM_APP_DISK_ERROR:
     gApp->stopRecording();
@@ -1084,8 +1308,8 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     const wchar_t *results[] = {L"已跳过精修，保留实时稿",       L"精修完成，可保存文稿",
                                 L"精修失败，已保留实时稿",       L"精修完成，声纹标注不完整，点击底部查看",
                                 L"未识别到有效语音，已保留原稿", L"录音写入失败，音频可能不完整，请保存实时稿"};
-    gApp->showToast(gApp->missedLive && wp != 1 && wp != 3 ? L"实时稿不完整，请重新导入录音"
-                                                           : results[wp < 6 ? wp : 2]);
+    gApp->showToast(gApp->missedLive && wp != 1 && wp != 3 && wp != 5 ? L"实时稿不完整，请重新导入录音"
+                                                                      : results[wp < 6 ? wp : 2]);
     gApp->draft();
     if (gApp->saveOnClose) {
       gApp->saveOnClose = false;
@@ -1118,7 +1342,9 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                                                     : L"转写完成，声纹标注不完整，点击底部查看");
     } else {
       gApp->state = gApp->importStarted ? AppState::Done : gApp->stateBeforeImport;
-      if (gApp->importCancel)
+      if (lp == 1)
+        gApp->showToast(L"导入任务异常，已保留原稿");
+      else if (gApp->importCancel)
         gApp->showToast(L"已取消导入，原文稿保留");
       else if (wp)
         gApp->showToast(L"未检测到语音，原文稿保留");
@@ -1148,6 +1374,10 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     return 0;
   }
   case WM_CLOSE: {
+    if (gApp->checkingModel) {
+      gApp->closePending = true;
+      return 0;
+    }
     if (gApp->prompting ||
         (gApp->closePending && (gApp->state == AppState::Refining || gApp->state == AppState::Importing)))
       return 0;
@@ -1182,6 +1412,12 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     return 0;
   }
   case WM_DESTROY: {
+    gApp->stopRecovery = true;
+    if (gApp->recoveryThread.joinable()) {
+      gApp->recoveryThread.join();
+    }
+    if (gApp->modelThread.joinable())
+      gApp->modelThread.join();
     if (gApp->prepareThread.joinable())
       gApp->prepareThread.join();
     UnregisterHotKey(hwnd, gApp->activeHotkey);
@@ -1208,6 +1444,24 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
   return DefWindowProcW(hwnd, msg, wp, lp);
 }
 
+LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) noexcept {
+  try {
+    return handleWindowMessage(hwnd, msg, wp, lp);
+  } catch (...) {
+    if (msg == WM_CREATE)
+      return -1;
+    if (msg == WM_NCCREATE)
+      return FALSE;
+    if (msg == WM_PAINT)
+      ValidateRect(hwnd, nullptr);
+    if (gApp && !gApp->prompting) {
+      gApp->prompting = true;
+      MessageBoxW(hwnd, L"当前操作异常，请先复制或保存已有文稿。", L"声映", MB_OK | MB_ICONERROR);
+      gApp->prompting = false;
+    }
+    return 0;
+  }
+}
 #include "self_test.hpp"
 
 } // namespace
@@ -1273,8 +1527,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR cmdLine, int nCmdShow) {
   wc.lpfnWndProc = WndProc;
   wc.hInstance = hInst;
   int smIconPx = GetSystemMetrics(SM_CXSMICON);
-  if (smIconPx < 20)
-    smIconPx = 20;
+  if (smIconPx <= 0) smIconPx = 16;
   wc.hIcon = (HICON)LoadImageW(hInst, MAKEINTRESOURCEW(101), IMAGE_ICON, 48, 48, LR_DEFAULTCOLOR);
   wc.hIconSm = (HICON)LoadImageW(hInst, MAKEINTRESOURCEW(101), IMAGE_ICON, smIconPx, smIconPx, LR_DEFAULTCOLOR);
   wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
@@ -1303,9 +1556,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR cmdLine, int nCmdShow) {
   UpdateWindow(hwnd);
 
   if (!isSmoke) {
-    app.prompting = true;
     app.recoverDraft();
-    app.prompting = false;
   }
   if (isSmoke) {
 #ifdef SONANCE_QA

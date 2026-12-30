@@ -302,7 +302,7 @@ public:
     }
     size_t avail = base + samples.size();
     if (avail < end) {
-      if (avail <= start || avail - start < 6400)
+      if (avail <= start || !usableVoiceWindow(end - start, avail - start))
         return false;
       end = avail;
     }

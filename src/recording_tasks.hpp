@@ -2,7 +2,7 @@
 // App implementation. Included after the class definition.
 // ── Recording Control ───────────────────────────────────────────────────
 inline void App::startRecording() {
-  if (prompting || closePending || preparing)
+  if (checkingModel || prompting || closePending || preparing)
     return;
   if (state == AppState::Recording || state == AppState::Paused || state == AppState::Refining ||
       state == AppState::Importing)
@@ -20,22 +20,24 @@ inline void App::startRecording() {
   SetTimer(hwnd, 4, 15000, nullptr);
   updateLayout();
   showToast(L"正在准备录音…");
-  prepareThread = std::thread([this] {
-    prepareError.clear();
-    bool ok = ensureModelLoaded(prepareError) && !abortPrepare && engine.startSession(cfg.lang, prepareError) &&
-              beginCapture(prepareError);
-    if (ok && abortPrepare) {
-      capture.stop();
-      wavWriter.close();
-      for (const auto &p : wavWriter.parts())
-        DeleteFileW(p.c_str());
-      if (!preparingStem.empty())
-        DeleteFileW((preparingStem + L".wav.sonance.parts").c_str());
-      engine.endSession();
-      ok = false;
-    }
-    PostMessageW(hwnd, WM_APP_PREPARED, ok, 0);
-  });
+  launch(
+      prepareThread,
+      [this] {
+        prepareError.clear();
+        bool ok = ensureModelLoaded(prepareError) && !abortPrepare && engine.startSession(cfg.lang, prepareError) &&
+                  beginCapture(prepareError);
+        if (ok && abortPrepare) {
+          cancelPreparedFiles();
+          ok = false;
+        }
+        PostMessageW(hwnd, WM_APP_PREPARED, ok, 0);
+      },
+      [this] {
+        cancelPreparedFiles();
+        if (prepareError.empty())
+          prepareError = "初始化发生异常";
+        PostMessageW(hwnd, WM_APP_PREPARED, 0, 0);
+      });
 }
 
 inline bool App::beginCapture(std::string &err) {
@@ -95,10 +97,10 @@ inline bool App::beginCapture(std::string &err) {
 }
 
 inline void App::enqueueFrame(const float *pcm) {
-  if (liveFailed)
-    return;
   {
     std::lock_guard<std::mutex> lock(pcmMtx);
+    if (liveFailed)
+      return;
     if (pcmQueue.size() >= 1500) {
       while (pcmQueue.size() > 50)
         pcmQueue.pop();
@@ -140,46 +142,56 @@ inline void App::stopRecording() {
 
   std::string lang = cfg.lang;
   // Stop capture, finalize WAV, then run full-context beam=4 file pass + optional voiceprint clustering
-  refineThread = std::thread([this, lang]() {
-    capture.stop();
-    if (!wavWriter.close())
-      diskError = true;
-    stopConsumer();
-    int result = 2;
-    if (!diskError && !currentWavPath.empty() && !refineCancel.load()) {
-      RecordingReader wav;
-      if (wav.open(currentWavPath, wavWriter.parts()) && wav.duration >= 0.2) {
-        std::vector<TimedWord> refinedWords;
-        std::string err;
-        bool ok = engine.transcribePcmStream(
-                      lang, [&](std::vector<float> &buf) { return wav.read(buf); },
-                      [this](float prog, const std::vector<TimedWord> &) {
-                        refineProgress.store(std::min(prog, 0.99f));
-                        if (hwnd)
-                          PostMessageW(hwnd, WM_APP_UPDATE_UI, 0, 0);
-                      },
-                      refineCancel, refinedWords, err, wav.duration) &&
-                  !wav.failed;
+  launch(
+      refineThread,
+      [this, lang]() {
+        capture.stop();
+        if (!wavWriter.close())
+          diskError = true;
+        stopConsumer();
+        int result = 2;
+        if (!diskError && !currentWavPath.empty() && !refineCancel.load()) {
+          RecordingReader wav;
+          if (wav.open(currentWavPath, wavWriter.parts()) && wav.duration >= 0.2) {
+            std::vector<TimedWord> refinedWords;
+            std::string err;
+            bool ok = engine.transcribePcmStream(
+                          lang, [&](std::vector<float> &buf) { return wav.read(buf); },
+                          [this](float prog, const std::vector<TimedWord> &) {
+                            refineProgress.store(std::min(prog, 0.99f));
+                            if (hwnd)
+                              PostMessageW(hwnd, WM_APP_UPDATE_UI, 0, 0);
+                          },
+                          refineCancel, refinedWords, err, wav.duration) &&
+                      !wav.failed;
 
-        if (ok && !refinedWords.empty() && !refineCancel) {
-          result = runVoiceprintOnWords(refinedWords, currentWavPath, true, refineCancel) ? 1 : 3;
-          if (!refineCancel) {
-            std::lock_guard<std::mutex> lk(dataMtx);
-            committedWords = std::move(refinedWords);
-            liveOpenWords.clear();
-            livePartialUtf8.clear();
-          } else
-            result = 0;
-        } else if (ok && refinedWords.empty())
-          result = 4;
-      }
-    }
-    if (diskError)
-      result = 5;
-    else if (refineCancel && result != 1 && result != 3)
-      result = 0;
-    PostMessageW(hwnd, WM_APP_FINISH_DONE, result, 0);
-  });
+            if (ok && !refinedWords.empty() && !refineCancel) {
+              result = runVoiceprintOnWords(refinedWords, currentWavPath, true, refineCancel) ? 1 : 3;
+              if (!refineCancel) {
+                std::lock_guard<std::mutex> lk(dataMtx);
+                committedWords = std::move(refinedWords);
+                liveOpenWords.clear();
+                livePartialUtf8.clear();
+              } else
+                result = 0;
+            } else if (ok && refinedWords.empty())
+              result = 4;
+          }
+        }
+        if (diskError)
+          result = 5;
+        else if (refineCancel && result != 1 && result != 3)
+          result = 0;
+        PostMessageW(hwnd, WM_APP_FINISH_DONE, result, 0);
+      },
+      [this] {
+        capture.stop();
+        if (!wavWriter.close())
+          diskError = true;
+        stopConsumer();
+        analyzing = false;
+        PostMessageW(hwnd, WM_APP_FINISH_DONE, diskError ? 5 : 2, 0);
+      });
 }
 
 inline void App::asrStreamLoop() {
@@ -255,15 +267,12 @@ inline void App::asrStreamLoop() {
         base = committedWords.size();
       }
       std::string error;
-      if (!engine.startSession(cfg.lang, error)) {
-        liveFailed = true;
-        missedLive = true;
-        liveOverrun = false;
-        {
-          std::lock_guard<std::mutex> lk(pcmMtx);
-          while (!pcmQueue.empty())
-            pcmQueue.pop();
-        }
+      if (
+#ifdef SONANCE_QA
+          injectRestartFailure ||
+#endif
+          !engine.startSession(cfg.lang, error)) {
+        failLive();
         postError(L"实时恢复失败，完整录音仍在保存");
         return;
       }
@@ -284,7 +293,7 @@ inline void App::asrStreamLoop() {
 
 // ── Offline Audio/Video File Import ─────────────────────────────────────
 inline void App::startImportFile(const std::wstring &filePath) {
-  if (prompting || closePending || preparing)
+  if (checkingModel || prompting || closePending || preparing)
     return;
   if (state == AppState::Recording || state == AppState::Paused || state == AppState::Refining ||
       state == AppState::Importing) {
@@ -318,79 +327,89 @@ inline void App::startImportFile(const std::wstring &filePath) {
   InvalidateRect(hwnd, nullptr, FALSE);
 
   std::string lang = cfg.lang;
-  importThread = std::thread([this, filePath, lang]() {
-    std::string err;
-    if (importCancel) {
-      PostMessageW(hwnd, WM_APP_IMPORT_DONE, 0, 0);
-      return;
-    }
-    if (!ensureModelLoaded(err)) {
-      postError(L"模型加载失败：" + utf8ToWide(err));
-      if (hwnd)
-        PostMessageW(hwnd, WM_APP_IMPORT_DONE, 0, 0);
-      return;
-    }
+  launch(
+      importThread,
+      [this, filePath, lang]() {
+#ifdef SONANCE_QA
+        if (injectImportException)
+          throw std::runtime_error("test import");
+#endif
+        std::string err;
+        if (importCancel) {
+          PostMessageW(hwnd, WM_APP_IMPORT_DONE, 0, 0);
+          return;
+        }
+        if (!ensureModelLoaded(err)) {
+          postError(L"模型加载失败：" + utf8ToWide(err));
+          if (hwnd)
+            PostMessageW(hwnd, WM_APP_IMPORT_DONE, 0, 0);
+          return;
+        }
 
-    if (importCancel) {
-      PostMessageW(hwnd, WM_APP_IMPORT_DONE, 0, 0);
-      return;
-    }
-    MediaFileDecoder dec;
-    RecordingReader multi;
-    importParts = recordingParts(filePath);
-    bool split = importParts.size() > 1;
-    if (importParts.empty() || (split ? !multi.open(filePath, importParts) : !dec.open(filePath, err))) {
-      if (err.empty())
-        err = "分卷列表无效或文件缺失，已保留原稿";
-      postError(utf8ToWide(err));
-      if (hwnd)
-        PostMessageW(hwnd, WM_APP_IMPORT_DONE, 0, 0);
-      return;
-    }
+        if (importCancel) {
+          PostMessageW(hwnd, WM_APP_IMPORT_DONE, 0, 0);
+          return;
+        }
+        MediaFileDecoder dec;
+        RecordingReader multi;
+        importParts = recordingParts(filePath);
+        bool split = importParts.size() > 1;
+        if (importParts.empty() || (split ? !multi.open(filePath, importParts) : !dec.open(filePath, err))) {
+          if (err.empty())
+            err = "分卷列表无效或文件缺失，已保留原稿";
+          postError(utf8ToWide(err));
+          if (hwnd)
+            PostMessageW(hwnd, WM_APP_IMPORT_DONE, 0, 0);
+          return;
+        }
 
-    std::vector<TimedWord> outWords;
-    ULONGLONG nextRender = 0;
-    if (!split && dec.durationSeconds() <= 0)
-      importProgress = -1;
-    bool ok = engine.transcribePcmStream(
-        lang,
-        [&](std::vector<float> &buf) {
-          return split ? multi.read(buf) : dec.readChunk(buf, 16000 * 3, &importCancel);
-        },
-        [this, &nextRender](float prog, const std::vector<TimedWord> &partialWords) {
-          importProgress.store(std::min(prog, 0.99f));
-          auto now = GetTickCount64();
-          if (prog < 1 && now < nextRender)
+        std::vector<TimedWord> outWords;
+        ULONGLONG nextRender = 0;
+        if (!split && dec.durationSeconds() <= 0)
+          importProgress = -1;
+        bool ok = engine.transcribePcmStream(
+            lang,
+            [&](std::vector<float> &buf) {
+              return split ? multi.read(buf) : dec.readChunk(buf, 16000 * 3, &importCancel);
+            },
+            [this, &nextRender](float prog, const std::vector<TimedWord> &partialWords) {
+              importProgress.store(std::min(prog, 0.99f));
+              auto now = GetTickCount64();
+              if (prog < 1 && now < nextRender)
+                return;
+              nextRender = now + 200;
+              PostMessageW(hwnd, WM_APP_UPDATE_UI, 0, 0);
+            },
+            importCancel, outWords, err, split ? multi.duration : dec.durationSeconds());
+
+        if (multi.failed || dec.failed()) {
+          err = "音频解码中断，结果可能不完整";
+          ok = false;
+        }
+        dec.close();
+
+        if (ok && !importCancel && std::any_of(outWords.begin(), outWords.end(), [](const auto &w) {
+              return w.text.find_first_not_of(" \t\r\n") != std::string::npos;
+            })) {
+          bool vpOk = runVoiceprintOnWords(outWords, filePath, false, importCancel);
+          if (importCancel) {
+            PostMessageW(hwnd, WM_APP_IMPORT_DONE, 0, 0);
             return;
-          nextRender = now + 200;
-          PostMessageW(hwnd, WM_APP_UPDATE_UI, 0, 0);
-        },
-        importCancel, outWords, err, split ? multi.duration : dec.durationSeconds());
-
-    if (multi.failed || dec.failed()) {
-      err = "音频解码中断，结果可能不完整";
-      ok = false;
-    }
-    dec.close();
-
-    if (ok && !importCancel && std::any_of(outWords.begin(), outWords.end(), [](const auto &w) {
-          return w.text.find_first_not_of(" \t\r\n") != std::string::npos;
-        })) {
-      bool vpOk = runVoiceprintOnWords(outWords, filePath, false, importCancel);
-      if (importCancel) {
-        PostMessageW(hwnd, WM_APP_IMPORT_DONE, 0, 0);
-        return;
-      }
-      imported = std::move(outWords);
-      if (hwnd)
-        PostMessageW(hwnd, WM_APP_IMPORT_DONE, vpOk ? 1 : 2, 0);
-    } else {
-      if (ok && !importCancel)
-        err = "未检测到有效语音，原文稿保留";
-      if (!importCancel.load() && !err.empty())
-        postError(utf8ToWide(err));
-      if (hwnd)
-        PostMessageW(hwnd, WM_APP_IMPORT_DONE, 0, 0);
-    }
-  });
+          }
+          imported = std::move(outWords);
+          if (hwnd)
+            PostMessageW(hwnd, WM_APP_IMPORT_DONE, vpOk ? 1 : 2, 0);
+        } else {
+          if (ok && !importCancel)
+            err = "未检测到有效语音，原文稿保留";
+          if (!importCancel.load() && !err.empty())
+            postError(utf8ToWide(err));
+          if (hwnd)
+            PostMessageW(hwnd, WM_APP_IMPORT_DONE, 0, 0);
+        }
+      },
+      [this] {
+        analyzing = false;
+        PostMessageW(hwnd, WM_APP_IMPORT_DONE, 0, 1);
+      });
 }

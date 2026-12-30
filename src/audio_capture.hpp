@@ -452,6 +452,7 @@ public:
     onEvent_ = std::move(onEvent);
     level_.store(0.0f);
     elapsedSec_.store(0.0);
+    failed = false;
     missing = 0;
     running_.store(true);
 
@@ -503,6 +504,7 @@ public:
       level_.store(0.0f);
   }
   bool isPaused() const { return paused_.load(); }
+  std::atomic<bool> failed{false};
   std::atomic<unsigned> missing{0};
   float currentLevel() const { return level_.load(); }
   double elapsedSeconds() const { return elapsedSec_.load(); }
@@ -511,7 +513,14 @@ public:
 private:
   static DWORD WINAPI workerEntry(void *context) {
     std::unique_ptr<std::shared_ptr<Startup>> ref(static_cast<std::shared_ptr<Startup> *>(context));
-    initialize(**ref);
+    try {
+      initialize(**ref);
+    } catch (...) {
+      if (!(*ref)->done) {
+        (*ref)->ok = false;
+        (*ref)->done = true;
+      }
+    }
     return 0;
   }
   static void initialize(Startup &init) {
@@ -576,8 +585,13 @@ private:
     initDone = true;
     while (!init.decided)
       Sleep(1);
-    if (init.owner)
-      init.owner->captureLoop(sysStream, micStream, micProc, enumerator, notifier, needSys, needMic);
+    if (init.owner) {
+      try {
+        init.owner->captureLoop(sysStream, micStream, micProc, enumerator, notifier, needSys, needMic);
+      } catch (...) {
+        init.owner->failed = true;
+      }
+    }
     sysStream.close();
     micStream.close();
     enumerator->UnregisterEndpointNotificationCallback(notifier);

@@ -24,6 +24,74 @@ auto fixture = app.exeDir + L"\\dialog_2spk.wav";
       ExitProcess(64);
   if (!longWav.writeFloat(pcm.data(), pcm.size()) || !longWav.close())
     ExitProcess(65);
+  {
+    SpeakerStats stats;
+    std::atomic<float> progress{0};
+    std::atomic<bool> cancel{false};
+    auto check = [&](std::vector<TimedWord> &words, size_t limit) {
+      return app.vpEngine.assignSpeakers(
+          words,
+          [&](size_t a, size_t b, std::vector<float> &out) {
+            b = std::min(b, limit);
+            if (a >= b)
+              return false;
+            out.assign(pcm.begin() + a, pcm.begin() + b);
+            return true;
+          },
+          cancel, stats, progress);
+    };
+    std::vector<TimedWord> test = {{"甲", 1, 6, false}};
+    if (check(test, 24000) || stats.percent() || stats.errors != 1)
+      ExitProcess(90);
+    if (check(test, 94400) != 1 || stats.percent() != 98 || stats.truncated != 1 || stats.complete())
+      ExitProcess(91);
+    test = {{"甲。", 1, 3, false}, {"乙", 3.1, 3.3, false}};
+    if (check(test, pcm.size()) != 1 || stats.skippedShort != 1 || stats.complete() ||
+        stats.eligiblePercent() != 100 || stats.percent() != 90 || test.back().speakerId)
+      ExitProcess(92);
+    test = {{"长", 0, 13, false}};
+    if (check(test, pcm.size()) || stats.percent() || !stats.errors)
+      ExitProcess(93);
+    // Adjacent speakers without a punctuation or silence boundary.
+    std::vector<float> splice(pcm.begin() + 16000, pcm.begin() + 48000);
+    splice.insert(splice.end(), pcm.begin() + 160000, pcm.begin() + 192000);
+    test = {{"甲", 0, 2, false}, {"乙", 2, 4, false}};
+    int count = app.vpEngine.assignSpeakers(
+        test,
+        [&](size_t a, size_t b, std::vector<float> &out) {
+          if (b > splice.size())
+            return false;
+          out.assign(splice.begin() + a, splice.begin() + b);
+          return true;
+        },
+        cancel, stats, progress);
+    if (count != 2 || stats.changes != 1 || stats.total != 2 || stats.percent() != 100 ||
+        test[0].speakerId == test[1].speakerId)
+      ExitProcess(94);
+  }
+  {
+    // Repeat speaker turns with gain and deterministic low-level noise.
+    std::vector<TimedWord> turns;
+    for (int i = 0; i < 24; ++i)
+      turns.push_back({"语音。", double(i * 2), double(i * 2 + 2), false});
+    SpeakerStats metrics;
+    std::atomic<bool> stop{false};
+    std::atomic<float> prog{0};
+    auto read = [&](size_t a, size_t b, std::vector<float> &v) {
+      size_t i = a / 32000;
+      size_t p = (i % 2 ? 10 + 3 * ((i / 2) % 3) : 1 + 3 * ((i / 2) % 2)) * 16000;
+      v.resize(b - a);
+      for (size_t k = 0; k < v.size(); ++k)
+        v[k] = pcm[p + k] * (0.65f + float(i % 5) * 0.08f) + 0.00004f * (int((k * 13 + i) % 17) - 8);
+      return true;
+    };
+    auto n = app.vpEngine.assignSpeakers(turns, read, stop, metrics, prog);
+    if (n != 2 || metrics.labeled != 24)
+      ExitProcess(108);
+    for (size_t i = 0; i < turns.size(); ++i)
+      if (turns[i].speakerId != int(i % 2) + 1)
+        ExitProcess(109);
+  }
   std::vector<std::vector<float>> vectors;
   std::string scores;
   for (int t : {1, 4, 10, 13, 16, 21, 24}) {
@@ -100,6 +168,18 @@ auto snapshot = [&](const wchar_t *name, int w, int h, float scale, bool dark, b
   app.updateLayout();
   RedrawWindow(hwnd, nullptr, nullptr, RDW_INVALIDATE | RDW_UPDATENOW | RDW_ALLCHILDREN);
   DwmFlush();
+  if (settings) {
+    float bottom = -1, top = -1;
+    for (auto &hit : app.hits) {
+      if (hit.id == "btn_refresh_models")
+        bottom = hit.rc.bottom;
+      if (hit.id == "set_author")
+        top = hit.rc.top;
+    }
+    if (bottom < 0 || top - bottom < 15.99f ||
+        (w == 560 && h == 620 && app.scanned.asrModels.size() == 1 && app.drawerMax > 0))
+      ExitProcess(95);
+  }
   RECT rc{};
   GetClientRect(hwnd, &rc);
   w = rc.right;
@@ -138,6 +218,8 @@ snapshot(L"normal", 560, 620, 1, false, false, 0);
   local.trackFolder(prev);
   auto draft = prev + L"\\saved.sonance.draft";
   writeTextFileAtomicW(draft, "recovery");
+  writeTextFileAtomicW(dir + L"\\sonance.recovery", wideToUtf8(prev) + "\r\n");
+  Sleep(20);
   local.recoverDraft(true);
   if (local.draftPath != draft || !local.dirty)
     ExitProcess(48);
@@ -165,6 +247,26 @@ snapshot(L"normal", 560, 620, 1, false, false, 0);
     Sleep(5);
   if (*late != -1)
     ExitProcess(78);
+}
+{
+  app.capture.simulated = std::make_shared<std::atomic<int>>(0);
+  app.capture.delayMs = 40;
+  app.startRecording();
+  if (!app.preparing)
+    ExitProcess(111);
+  app.prepareThread.join();
+  auto cancelled = app.preparingStem;
+  if (cancelled.empty() || !fileExistsW(cancelled + L".wav"))
+    ExitProcess(112);
+  app.handleClick("btn_record");
+  MSG m{};
+  if (!PeekMessageW(&m, hwnd, WM_APP_PREPARED, WM_APP_PREPARED, PM_REMOVE))
+    ExitProcess(113);
+  DispatchMessageW(&m);
+  if (app.preparing || fileExistsW(cancelled + L".wav") || fileExistsW(cancelled + L".wav.sonance.pending"))
+    ExitProcess(114);
+  app.capture.simulated.reset();
+  app.abortPrepare = false;
 }
 app.preparing = true;
 SendMessageW(hwnd, WM_TIMER, 4, 0);
@@ -210,6 +312,49 @@ writeTextFileAtomicW(broken, "bad");
 if (app.validateModel(broken, L".tzf", L"zh.tzf") ||
     !app.validateModel(app.modelsDir + L"\\zh.tzf", L".tzf", L"zh.tzf"))
   ExitProcess(43);
+{
+  auto testDst = dir + L"\\candidate.tzf";
+  if (!writeTextFileAtomicW(testDst, "sentinel", false))
+    ExitProcess(96);
+  auto queueModel = [&](const std::wstring &candidate) {
+    app.modelError = false;
+    app.jobs.push_back({candidate, L".tzf", L"zh.tzf", testDst, testDst + L".tmp", true});
+    app.nextModel();
+    auto expiry = GetTickCount64() + 30000;
+    while (app.checkingModel) {
+      MSG m{};
+      while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE))
+        DispatchMessageW(&m);
+      if (GetTickCount64() > expiry)
+        ExitProcess(97);
+      Sleep(5);
+    }
+  };
+  queueModel(broken);
+  if (!app.modelError || readTextFileW(testDst) != "sentinel")
+    ExitProcess(98);
+  queueModel(app.modelsDir + L"\\zh.tzf");
+  if (app.modelError || getFileSizeW(testDst) != getFileSizeW(app.modelsDir + L"\\zh.tzf"))
+    ExitProcess(99);
+  auto item = app.scanned.voiceprintModels.front();
+  item.displayName = L"Alternate";
+  app.scanned.voiceprintModels.push_back(item);
+  app.handleClick("next_voice");
+  if (app.voiceIndex() != 1 || AppConfig::load(app.configPath).voiceFile != "Alternate")
+    ExitProcess(100);
+  snapshot(L"voice-select", 560, 620, 1, false, true, 0);
+  app.settingsOpen = false;
+  app.updateLayout();
+  app.handleClick("next_voice");
+  app.rescanModels();
+  auto scratch = dir + L"\\cancelled";
+  app.preparingStem = scratch;
+  if (!app.wavWriter.open(scratch + L".wav", 16000))
+    ExitProcess(101);
+  app.cancelPreparedFiles();
+  if (fileExistsW(scratch + L".wav") || fileExistsW(scratch + L".wav.sonance.pending"))
+    ExitProcess(102);
+}
 app.startImportFile(app.exeDir + L"\\long.wav");
 pump();
 if (app.readEditTextW().find(L"[00:46:") == std::wstring::npos ||
@@ -226,6 +371,8 @@ auto next = [&](std::vector<float> &v) {
 };
 if (!window.get(16000 * 7200, 16000 * 7201, out, next, cancel) || out.size() != 16000 || out.front() != 2400)
   ExitProcess(29);
+if (!window.get(16000 * 14400, 16000 * 14401, out, next, cancel) || out.front() != 4800 || out.size() != 16000)
+  ExitProcess(110);
 std::vector<int> series;
 for (auto &word : app.committedWords)
   if (word.speakerId && (series.empty() || series.back() != word.speakerId))
@@ -282,6 +429,13 @@ app.draft();
 if (!fileExistsW(app.draftPath) || !app.saveTranscriptMd() || fileExistsW(app.draftPath))
   ExitProcess(23);
 auto path = app.savedPath;
+app.injectImportException = true;
+auto previous = app.readEditTextW();
+app.startImportFile(fixture);
+pump();
+app.injectImportException = false;
+if (app.state != AppState::Done || app.savedPath != path || app.readEditTextW() != previous)
+  ExitProcess(103);
 SendMessageW(app.editHwnd, EM_SETSEL, 2, 7);
 app.committedWords.push_back({"补充", 30, 31, false});
 app.syncEditTextFromWords(true);
@@ -339,6 +493,37 @@ for (int k = 0; k < 2000; k++) {
 }
 snapshot(L"record", 460, 440, 1, true, false, 0);
 app.refreshMeter();
+app.draft();
+auto savedBefore = app.savedPath;
+for (auto st : {AppState::Recording, AppState::Paused, AppState::Refining, AppState::Importing}) {
+  app.state = st;
+  if (app.saveTranscriptMd())
+    ExitProcess(104);
+  if (app.saveSnapshot() != (st == AppState::Recording || st == AppState::Paused))
+    ExitProcess(105);
+}
+if (!app.dirty || app.savedPath != savedBefore || !fileExistsW(app.draftPath) ||
+    !fileExistsW(app.stem + L"_实时快照.md") || !fileExistsW(app.stem + L"_实时快照 (2).md"))
+  ExitProcess(106);
+app.state = AppState::Recording;
+{
+  std::array<float, 320> frame{};
+  app.injectRestartFailure = true;
+  for (int k = 0; k < 1501; ++k)
+    app.enqueueFrame(frame.data());
+  app.asrRunning = true;
+  app.asrThread = std::thread([&] { app.asrStreamLoop(); });
+  app.asrThread.join();
+  app.enqueueFrame(frame.data());
+  if (!app.liveFailed || app.liveOverrun || !app.missedLive || !app.pcmQueue.empty())
+    ExitProcess(107);
+  snapshot(L"failed", 560, 620, 1, false, false, 0);
+  app.asrRunning = false;
+  app.injectRestartFailure = false;
+  app.liveFailed = false;
+  app.missedLive = false;
+  app.framesWritten = 0;
+}
 app.capture.missing = 3;
 snapshot(L"missing", 560, 620, 1, false, false, 0);
 app.capture.missing = 0;
@@ -386,7 +571,8 @@ for (;;) {
 app.stopRecording();
 app.refineCancel = true;
 pump();
-if (app.liveOverrun || app.readEditTextW().empty() || app.committedWords.empty() || app.committedWords.back().end < 29 || !app.saveTranscriptMd())
+if (app.liveOverrun || app.readEditTextW().empty() || app.committedWords.empty() ||
+    app.committedWords.back().end < 29 || !app.saveTranscriptMd())
   ExitProcess(41);
 app.state = AppState::Recording;
 app.stopRecording();
@@ -402,8 +588,10 @@ SendMessageW(hwnd, WM_CLOSE, 0, 0);
 pump();
 if (app.refineThread.joinable() || IsWindow(hwnd))
   ExitProcess(27);
-writeTextFileAtomicW(app.exeDir + L"\\qa-result.txt",
-                     "PASS calibration, coverage, partial failure, 2000-token incremental equality, timeout, config "
-                     "rollback, model validation, overrun recovery, multi-volume import, draft recovery, import, "
-                     "speaker labels, save, cancel, invalid path, 50 consumer stops, refine, close");
+writeTextFileAtomicW(
+    app.exeDir + L"\\qa-result.txt",
+    "PASS 90-114 24 turns/four-hour stream/ EOF/short/change/spacing/model/cleanup/exception/snapshot/live failure; "
+    "calibration, coverage, partial failure, 2000-token incremental equality, timeout, config "
+    "rollback, model validation, overrun recovery, multi-volume import, draft recovery, import, "
+    "speaker labels, save, cancel, invalid path, 50 consumer stops, refine, close");
 return 0;

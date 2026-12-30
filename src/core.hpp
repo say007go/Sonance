@@ -453,7 +453,7 @@ struct AppConfig {
   AudioSource source = AudioSource::SystemOnly;
   bool micDenoise = true;
   bool voiceprintEnabled = false;
-  std::string lang = "zh", modelFile;
+  std::string lang = "zh", modelFile, voiceFile;
   std::string saveDir; // empty -> <exeDir>\recordings
 
   std::wstring resolvedSaveDir(const std::wstring &exeDir) const {
@@ -471,11 +471,17 @@ struct AppConfig {
     std::string th = root.getStr("theme", "system");
     if (th == "system" || th == "light" || th == "dark")
       c.theme = th;
-    c.hotkeyMod = (uint32_t)root.getNum("hotkey_mod", (double)c.hotkeyMod);
-    c.hotkeyVk = (uint32_t)root.getNum("hotkey_vk", (double)c.hotkeyVk);
-    int src = (int)root.getNum("source", 0);
-    if (src >= 0 && src <= 2)
-      c.source = (AudioSource)src;
+    double mod = root.getNum("hotkey_mod", c.hotkeyMod), key = root.getNum("hotkey_vk", c.hotkeyVk);
+    if (mod >= 1 && mod <= 7 && std::floor(mod) == mod && key >= 8 && key <= 254 && std::floor(key) == key &&
+        !(key >= 16 && key <= 18) && !(key >= 160 && key <= 165) && key != VK_LWIN && key != VK_RWIN &&
+        key != VK_F12) {
+      c.hotkeyMod = uint32_t(mod);
+      c.hotkeyVk = uint32_t(key);
+    }
+    double src = root.getNum("source", 0);
+    if (src >= 0 && src <= 2 && std::floor(src) == src)
+      c.source = AudioSource(int(src));
+    c.voiceFile = root.getStr("voice_file", "");
     c.micDenoise = root.getBool("mic_denoise", true);
     c.voiceprintEnabled = root.getBool("voiceprint_enabled", false);
     c.modelFile = root.getStr("model_file", "");
@@ -493,6 +499,7 @@ struct AppConfig {
         << "  \"source\": " << (int)source << ",\n"
         << "  \"mic_denoise\": " << (micDenoise ? "true" : "false") << ",\n"
         << "  \"voiceprint_enabled\": " << (voiceprintEnabled ? "true" : "false") << ",\n"
+        << "  \"voice_file\": \"" << jsonEscape(voiceFile) << "\",\n"
         << "  \"model_file\": \"" << jsonEscape(modelFile) << "\",\n"
         << "  \"lang\": \"" << jsonEscape(lang) << "\",\n"
         << "  \"save_dir\": \"" << jsonEscape(saveDir) << "\"\n"
@@ -658,6 +665,12 @@ private:
 };
 
 // ── Transcript Word & Paragraph Formatter ───────────────────────────────────
+// 16 kHz PCM: accept at most 150 ms AND at most 10% missing at EOF.
+inline bool usableVoiceWindow(size_t requested, size_t actual) {
+  return requested <= 192000 && actual >= 6400 && actual <= requested && requested - actual <= 2400 &&
+         (requested - actual) * 10 <= requested;
+}
+
 struct TimedWord {
   std::string text;
   double start = 0.0;

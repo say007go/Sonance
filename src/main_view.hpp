@@ -328,6 +328,8 @@ inline void App::paint() {
           : (state == AppState::Paused
                  ? L"暂停"
                  : (state == AppState::Refining ? L"精修" : (state == AppState::Importing ? L"离线" : L"就绪")));
+  if (liveFailed && isLiveSession)
+    badgeTxt = L"异常";
   if (!autoScroll && isModelLocked) {
     badgeTxt = L"到底";
     addHit(badgeRc, "follow");
@@ -346,9 +348,15 @@ inline void App::paint() {
       partialW = mask == 3   ? L"两个设备均断开，正在重连"
                  : mask == 1 ? L"系统声缺失，正在重连"
                              : L"麦克风缺失，正在重连";
+    else if (liveFailed)
+      partialW = L"实时识别已停止，录音仍在继续。停录后请完成精修。";
     else if (liveOverrun)
       partialW = L"识别积压，正在恢复实时转写";
   }
+  if (state == AppState::Paused && liveFailed)
+    partialW = L"录音已暂停，实时识别不可用。停录后请完成精修。";
+  if (checkingModel)
+    partialW = L"正在后台验证模型…";
   if (state == AppState::Importing)
     partialW = L"导入成功后替换正文，取消或失败将保留原稿";
   if (partialW.empty()) {
@@ -381,16 +389,17 @@ inline void App::paint() {
   D2D1_RECT_F copyRc = D2D1::RectF(saveRc.left - 8.f - 88.f, footerY + 8.f, saveRc.left - 8.f, footerY + 36.f);
   addHit(copyRc, "btn_copy");
   bool allowSave = (state == AppState::Idle || state == AppState::Done) && !preparing;
-  addHit(saveRc, "btn_save", allowSave);
+  allowSave = allowSave || isLiveSession;
+  addHit(saveRc, isLiveSession ? "snapshot" : "btn_save", allowSave);
   d2d.fillRR(copyRc, 5.f, isHover("btn_copy") ? theme.surfaceCardHover : theme.surfaceCard);
   d2d.drawRR(copyRc, 5.f, theme.strokeSubtle, 1.f);
   d2d.drawCenteredIconLabel(copyRc, "copy", 13.5f, L"复制全文", 11.5f, 400, theme.textPrimary, 5.f);
 
   d2d.fillRR(saveRc, 5.f,
-             !allowSave            ? theme.surfaceCardActive
-             : isHover("btn_save") ? theme.accentHover
-                                   : theme.accent);
-  d2d.drawCenteredIconLabel(saveRc, "save", 13.5f, L"保存 .md", 11.5f, 500,
+             !allowSave                                         ? theme.surfaceCardActive
+             : isHover(isLiveSession ? "snapshot" : "btn_save") ? theme.accentHover
+                                                                : theme.accent);
+  d2d.drawCenteredIconLabel(saveRc, "save", 13.5f, isLiveSession ? L"存快照" : L"保存 .md", 11.5f, 500,
                             allowSave ? theme.accentText : theme.textDisabled, 5.f);
 
   std::wstring footStatus = scanned.hasRunnableAsr() ? L"离线就绪" : L"等待导入模型";
@@ -399,6 +408,8 @@ inline void App::paint() {
   } else if (state == AppState::Paused) {
     footStatus = L"已暂停 · 点击继续";
   }
+  if (isLiveSession && liveFailed)
+    footStatus = L"实时识别停止";
   if (state == AppState::Done && !speakerSummary.empty()) {
     footStatus = speakerSummary;
     addHit(D2D1::RectF(impRc.right + 4, footerY, copyRc.left - 4, H), "speaker_detail");
@@ -418,7 +429,7 @@ inline void App::paint() {
 
     float sx = dx + 16.f;
     float cw = dw - 32.f;
-    float content = 532.f + 30.f * std::max<size_t>(1, scanned.asrModels.size());
+    float content = 518.f + 30.f * std::max<size_t>(1, scanned.asrModels.size());
     drawerMax = std::max(0.f, content - H);
     drawerScroll = std::min(drawerScroll, drawerMax);
     float sy = 14.f - drawerScroll;
@@ -435,9 +446,9 @@ inline void App::paint() {
       d2d.fillRR(closeRc, 5.f, theme.surfaceCardHover);
     d2d.drawIcon("dismiss", (closeRc.left + closeRc.right) * 0.5f, (closeRc.top + closeRc.bottom) * 0.5f, 14.f,
                  theme.textSecondary);
-    sy += 34.f;
+    sy += 32.f;
     d2d.drawLine(sx, sy, sx + cw, sy, theme.strokeSubtle, 1.f);
-    sy += 12.f;
+    sy += 10.f;
 
     // 1) Theme selector
     d2d.drawText(L"界面外观", D2D1::RectF(sx, sy, sx + cw, sy + 18.f), theme.textSecondary, 11.5f, 500);
@@ -460,7 +471,7 @@ inline void App::paint() {
       }
       d2d.drawText(thLabels[i], r, active ? theme.textPrimary : theme.textSecondary, 11.5f, active ? 600 : 400, 1);
     }
-    sy += 42.f;
+    sy += 38.f;
 
     // 2) Global Hotkey
     d2d.drawText(L"全局开始 / 停止快捷键", D2D1::RectF(sx, sy, sx + cw, sy + 18.f), theme.textSecondary, 11.5f, 500);
@@ -476,9 +487,14 @@ inline void App::paint() {
       d2d.drawText(L"点击重录", D2D1::RectF(hkRc.right - 64.f, hkRc.top, hkRc.right - 10.f, hkRc.bottom),
                    theme.textDisabled, 11.f, 400, 2);
     }
-    sy += 44.f;
+    sy += 42.f;
 
     // 3) Save directory
+    if (state == AppState::Idle && !dirty && !documentChanged && !preparing) {
+      auto check = D2D1::RectF(sx + cw - 114.f, sy, sx + cw, sy + 18.f);
+      addHit(check, "recover_current");
+      d2d.drawText(L"检查恢复文件", check, theme.accent, 11.f, 500, 2);
+    }
     d2d.drawText(L"保存目录", D2D1::RectF(sx, sy, sx + cw, sy + 18.f), theme.textSecondary, 11.5f, 500);
     sy += 22.f;
     D2D1_RECT_F dirRc = D2D1::RectF(sx, sy, sx + cw - 58.f, sy + 32.f);
@@ -492,7 +508,7 @@ inline void App::paint() {
     d2d.fillRR(chgRc, 6.f, isHover("set_savedir") ? theme.surfaceCardHover : theme.surfaceCard);
     d2d.drawRR(chgRc, 6.f, theme.strokeSubtle, 1.f);
     d2d.drawText(L"更改", chgRc, theme.textPrimary, 11.5f, 400, 1);
-    sy += 46.f;
+    sy += 42.f;
 
     // 4) Model Management (unified Fluent card spacing & breathable row heights)
     std::wstring modelSecTitle = isModelLocked ? L"模型管理（录制/转写中已锁定）" : L"模型管理（models\\）";
@@ -555,13 +571,17 @@ inline void App::paint() {
     d2d.drawText(L"声纹识别模型", D2D1::RectF(sx + 12.f, sy + 5.f, sx + cw - 76.f, sy + 28.f), theme.textSecondary,
                  11.f, 500);
     bool hasVp = !scanned.voiceprintModels.empty();
-    bool vpReady = hasVp && scanned.voiceprintModels.front().runtimeReady;
+    bool vpReady = hasVp && scanned.voiceprintModels[voiceIndex()].runtimeReady;
     std::wstring vpStatus = vpReady ? L"已就绪" : (hasVp ? L"缺 ORT" : L"未放置");
     d2d.drawText(vpStatus, D2D1::RectF(sx + cw - 72.f, sy + 5.f, sx + cw - 12.f, sy + 28.f),
                  vpReady ? (isModelLocked ? theme.textDisabled : theme.accent) : theme.textDisabled, 11.f, 500, 2);
     d2d.drawLine(sx + 10.f, sy + 30.f, sx + cw - 10.f, sy + 30.f, theme.strokeSubtle, 1.f);
 
-    std::wstring vpName = hasVp ? scanned.voiceprintModels.front().displayName : L"放入声纹 .onnx 后自动识别";
+    std::wstring vpName = hasVp ? scanned.voiceprintModels[voiceIndex()].displayName : L"放入声纹 .onnx 后自动识别";
+    if (scanned.voiceprintModels.size() > 1) {
+      addHit(D2D1::RectF(sx + 8, sy + 34, sx + cw - 72, sy + 64), "next_voice", !isModelLocked);
+      vpName = L"切换 › " + vpName;
+    }
     d2d.drawText(vpName, D2D1::RectF(sx + 12.f, sy + 34.f, sx + cw - 76.f, sy + 64.f),
                  isModelLocked ? theme.textDisabled : (hasVp ? theme.textPrimary : theme.textSecondary), 12.f);
     if (vpReady) {

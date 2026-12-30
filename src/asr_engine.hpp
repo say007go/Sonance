@@ -255,6 +255,7 @@ public:
       return false;
     }
 
+    std::unique_ptr<tinyasr_file, decltype(&tinyasr_file_free)> owner(f, tinyasr_file_free);
     auto drain = [&]() {
       while (!cancelFlag.load()) {
         const char *js = tinyasr_file_next(f);
@@ -283,7 +284,6 @@ public:
         onProgress(0.99f, outWords);
     }
 
-    tinyasr_file_free(f);
     return !cancelFlag.load();
   }
 

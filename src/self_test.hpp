@@ -6,9 +6,10 @@ int runSelfTests(const std::wstring &exeDir, const std::wstring &testModelsDir) 
     std::fflush(stdout);
   };
   int fails = 0;
-  auto fail=[&](int line) {
-    if (!fails) fails=line;
-    std::printf("[FAIL] self_test.hpp line %d, system error %lu\n",line,GetLastError());
+  auto fail = [&](int line) {
+    if (!fails)
+      fails = line;
+    std::printf("[FAIL] self_test.hpp line %d, system error %lu\n", line, GetLastError());
   };
 
   // 1. tinyasr library version
@@ -42,7 +43,8 @@ int runSelfTests(const std::wstring &exeDir, const std::wstring &testModelsDir) 
   }
 
   // 4. Streaming WAV writer + atomic config roundtrip
-  std::wstring tmpWav = exeDir + L"\\sonance_selftest_" + std::to_wstring(GetCurrentProcessId())+L"_"+std::to_wstring(GetTickCount64()) + L".wav";
+  std::wstring tmpWav = exeDir + L"\\sonance_selftest_" + std::to_wstring(GetCurrentProcessId()) + L"_" +
+                        std::to_wstring(GetTickCount64()) + L".wav";
   {
     WavWriter w;
     std::vector<float> tone(16000, 0.0f);
@@ -92,7 +94,7 @@ int runSelfTests(const std::wstring &exeDir, const std::wstring &testModelsDir) 
   }
 
   {
-    tmpWav+=L".split.wav";
+    tmpWav += L".split.wav";
     RecordingWriter parts(640);
     std::vector<float> frame(320, 0.5f);
     if (!parts.open(tmpWav, 16000))
@@ -144,6 +146,17 @@ int runSelfTests(const std::wstring &exeDir, const std::wstring &testModelsDir) 
     if (sw.get(5000, 12000, out, feed, cancel)) // only 5000 < 6400 samples left
       fail(__LINE__);
   }
+  if (!usableVoiceWindow(24000, 21600) || usableVoiceWindow(24000, 21599) || usableVoiceWindow(80000, 8000) ||
+      usableVoiceWindow(48000, 45599) || usableVoiceWindow(192001, 192001) || usableVoiceWindow(7000, 6399))
+    fail(__LINE__);
+  SpeakerStats shortStats;
+  shortStats.total = 100;
+  shortStats.skippedShort = 70;
+  shortStats.labeled = 30;
+  shortStats.seconds = 50;
+  shortStats.covered = 30;
+  if (shortStats.complete() || shortStats.percent() != 60 || shortStats.eligiblePercent() != 100)
+    fail(__LINE__);
   std::deque<float> q;
   placePacket(q, 0, 44800, std::vector<float>(3200, 1.f));
   if (q.size() != 48000 || q[44799] != 0 || q[44800] != 1)
@@ -158,6 +171,16 @@ int runSelfTests(const std::wstring &exeDir, const std::wstring &testModelsDir) 
   if (!config.save(testCfg) || AppConfig::load(testCfg).saveDir != config.saveDir ||
       AppConfig::load(testCfg).modelFile != config.modelFile)
     fail(__LINE__);
+  for (auto invalid : {R"({"hotkey_mod":2,"hotkey_vk":-1})", R"({"hotkey_mod":0,"hotkey_vk":65})",
+                       R"({"hotkey_mod":999,"hotkey_vk":65})", R"({"hotkey_mod":2,"hotkey_vk":123})",
+                       R"({"hotkey_mod":2,"hotkey_vk":67.7,"source":1e99})"}) {
+    if (!writeTextFileAtomicW(testCfg, invalid))
+      fail(__LINE__);
+    auto loaded = AppConfig::load(testCfg);
+    if (loaded.hotkeyMod != (MOD_CONTROL | MOD_ALT) || loaded.hotkeyVk != 'R' ||
+        loaded.source != AudioSource::SystemOnly)
+      fail(__LINE__);
+  }
   DeleteFileW(testCfg.c_str());
   for (unsigned rate : {44100u, 48000u}) {
     Resampler16k rs;
