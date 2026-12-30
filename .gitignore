@@ -1,0 +1,26 @@
+# Build & release artifacts
+build/
+build_cache/
+release/
+checks/
+out/
+*.o
+*.obj
+*.res
+*.pdb
+*.exe
+*.log
+
+# Private engineering specs & local handoff notes (never publish to GitHub)
+SPEC.md
+HANDOFF.md
+AGENTS.md
+*.local.md
+
+# Local user runtime data & personal recordings
+config.json
+recordings/
+
+# OS files
+.DS_Store
+Thumbs.db

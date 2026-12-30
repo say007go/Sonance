@@ -1,0 +1,97 @@
+<p align="center">
+  <img src="assets/icon-256.png" width="96" height="96" alt="Sonance Icon" />
+</p>
+
+<h1 align="center">Sonance（声映）</h1>
+
+<p align="center">
+  轻量、原生、纯离线的 Windows 11 语音内录与实时转写工具<br/>
+  纯 C++17 + Direct2D / DirectWrite 原生绘制 · 绿色便携免安装 · 全程零联网运行
+</p>
+
+<p align="center">
+  <a href="https://github.com/say007go/Sonance">GitHub 仓库</a> ·
+  <a href="#功能特性">功能特性</a> ·
+  <a href="#快速使用">快速使用</a> ·
+  <a href="#模型说明">模型说明</a> ·
+  <a href="#从源码构建">从源码构建</a>
+</p>
+
+---
+
+## 功能特性
+
+- **实时内录与流式转写**
+  - 基于 Windows 原生 WASAPI 采集系统正在播放的声音（网课、会议、直播、视频），约 0.5 秒低延迟实时出字。
+  - 上方原生编辑区实时呈现已定稿与当前重解码正文（随时可翻看、选中、复制），底部独立实时条显示最新尾字，不闪屏、不打断选区。
+  - 支持录制中 **暂停 / 继续**，暂停期间自动冻结时间轴，续录无缝衔接同一份文稿与录音。
+- **全上下文高精度精修 + 声纹说话人区分**
+  - 停录后自动对完整录音执行 `tinyasr` 全上下文 `beam=4` 二遍精修与自动分段（支持随时点击「跳过」保留实时稿）。
+  - 支持可选侧载 **声纹识别模型**（如 `3D-Speaker CAM++`），停录或离线导入后自动聚类标注 `[说话人 1]`、`[说话人 2]`……，适合多人会议与访谈纪要。
+- **三选一音源与工程级稳健采集**
+  - 支持 **仅系统声 / 系统 + 麦 / 仅麦克风** 三种模式；系统内录保持数字原声，麦克风轨内置高通滤波、自适应降噪与自动增益（界面一键开关）。
+  - 监听系统默认音频设备热切换（录制中插拔耳机/切扬声器自动重连不断录）；采用 `QueryPerformanceCounter` 高精度单调时钟补零静音帧，长时间静音后时间轴依然精准。
+- **离线音视频文件直转**
+  - 点击「导入音频」或直接将 `.wav` / `.mp3` / `.m4a` / `.flac` / `.wma` / `.mp4` 拖入窗口，调用系统原生 Media Foundation 解码并后台离线转写，支持进度显示与中途取消。
+- **Windows 11 Fluent 视觉与极简便携**
+  - 遵循 Windows 11 浅色 / 深色 / 跟随系统主题与 Per-Monitor DPI V2 缩放，标题栏与主界面色彩统一无割裂；滚动条自动适配深色主题并按需显隐。
+  - 主程序 `Sonance.exe` 仅约 **1.9 MB**，零外部运行库依赖；模型全部放在同目录 `models\` 侧载管理（拖入窗口即可自动导入），实时录制同步保存同名 `.md` 与 `.wav`，导入音视频仅保存 `.md`。
+
+---
+
+## 快速使用
+
+1. 前往 [Releases](https://github.com/say007go/Sonance/releases) 下载包含预置中文模型的便携压缩包并解压到任意可写目录（或直接运行含 `models\` 的文件夹）。
+2. 双击 `Sonance.exe` 启动，选择音源与语言，点击 **开始录制** 或按全局快捷键 **`Ctrl+Alt+R`**（可在设置中修改）。
+3. 录制中可随时点击 **暂停 / 继续**；点击 **停止** 后自动执行全上下文精修与自动分段，完成后点击 **保存 .md**（默认保存至 `recordings\`）。
+4. 如需转写已有录音或视频，直接将文件拖入窗口，或点击左下角 **导入音频**。
+
+> **Windows SmartScreen 提示**：本软件为无商业签名的开源程序，首次运行若弹出「Windows 已保护你的电脑」，点击 **「更多信息」→「仍要运行」** 即可。
+
+---
+
+## 模型说明
+
+所有模型均存放在 `Sonance.exe` 同目录的 `models\` 文件夹中，软件本体全程不联网：
+
+| 分类 | 文件 | 用途 | 必需 |
+| --- | --- | --- | --- |
+| **语音识别模型** | `zh.tzf`（或其他语种 `.tzf`） | INT4 量化 Zipformer 语音识别（支持 75+ 语种） | 是 |
+| **语音识别模型** | `silero_vad.onnx` | 语音活动检测（过滤静音与背景噪音） | 是 |
+| **语音识别模型** | `tinypar.tpar` | 长文本自动分段 | 推荐 |
+| **声纹识别模型** | `3dspeaker_campplus_zh.onnx` + `onnxruntime.dll` | 多人会议/访谈自动区分说话人（按需动态加载） | 可选 |
+
+- 更多语言模型可从 [HuggingFace · TelegramMessenger/TinyASR](https://huggingface.co/TelegramMessenger/TinyASR/tree/main/models) 下载 `.gz` 解压后直接拖入 Sonance 窗口。
+- 声纹模型可从 [sherpa-onnx speaker-recognition-models](https://github.com/k2-fsa/sherpa-onnx/releases/tag/speaker-recongition-models) 获取，并搭配官方 Windows x64 `onnxruntime.dll` 一并放入 `models\`，随后在设置页勾选启用即可。
+
+---
+
+## 从源码构建
+
+环境要求：Windows 10/11、PowerShell 7、[LLVM-MinGW (UCRT x86_64)](https://github.com/mstorsjo/llvm-mingw)、便携 Rust（`x86_64-pc-windows-gnullvm` 目标，用于静态编译 `tinyasr` C API）。
+
+```powershell
+pwsh -File ./build.ps1 -Test -Smoke -Package
+```
+
+构建脚本会自动完成：
+1. 编译 Win32 资源与 C++17 静态可执行程序 `Sonance.exe`。
+2. 执行内置回归自测（`--test`）与主窗口烟测（`--smoke`）。
+3. 打包不含个人配置与本地录音的干净便携发布包至 `release/Sonance-v1.0-win-x64.zip`。
+
+---
+
+## 开源许可与致谢
+
+- 本项目采用 [MIT License](LICENSE) 开源。
+- 语音识别引擎与模型：[dkaraush/tinyasr](https://github.com/dkaraush/tinyasr)（Apache License 2.0）
+- 语音活动检测：[Silero VAD](https://github.com/snakers4/silero-vad)（MIT License）
+- 可选声纹识别模型：[3D-Speaker CAM++](https://github.com/modelscope/3D-Speaker) / [k2-fsa/sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx)（Apache License 2.0）
+
+---
+
+## 开发者信息
+
+- **开发者**：圣婴
+- **微信**：`say007go`
+- **项目地址**：https://github.com/say007go/Sonance
