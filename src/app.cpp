@@ -1097,52 +1097,53 @@ struct App {
       // 3) Save directory
       d2d.drawText(L"保存目录", D2D1::RectF(sx, sy, sx + cw, sy + 18.f), theme.textSecondary, 11.5f, 500);
       sy += 22.f;
-      D2D1_RECT_F dirRc = D2D1::RectF(sx, sy, sx + cw - 56.f, sy + 30.f);
-      D2D1_RECT_F chgRc = D2D1::RectF(dirRc.right + 6.f, sy, sx + cw, sy + 30.f);
+      D2D1_RECT_F dirRc = D2D1::RectF(sx, sy, sx + cw - 58.f, sy + 32.f);
+      D2D1_RECT_F chgRc = D2D1::RectF(dirRc.right + 6.f, sy, sx + cw, sy + 32.f);
       addHit(chgRc, "set_savedir");
       d2d.fillRR(dirRc, 6.f, theme.surfaceInput);
       d2d.drawRR(dirRc, 6.f, theme.strokeSubtle, 1.f);
       std::wstring showDir = cfg.saveDir.empty() ? L".\\recordings\\" : utf8ToWide(cfg.saveDir);
-      d2d.drawText(showDir, D2D1::RectF(dirRc.left + 8.f, dirRc.top, dirRc.right - 6.f, dirRc.bottom),
+      d2d.drawText(showDir, D2D1::RectF(dirRc.left + 10.f, dirRc.top, dirRc.right - 8.f, dirRc.bottom),
                    theme.textPrimary, 11.5f, 400, 0);
       d2d.fillRR(chgRc, 6.f, isHover("set_savedir") ? theme.surfaceCardHover : theme.surfaceCard);
       d2d.drawRR(chgRc, 6.f, theme.strokeSubtle, 1.f);
       d2d.drawText(L"更改", chgRc, theme.textPrimary, 11.5f, 400, 1);
-      sy += 42.f;
+      sy += 46.f;
 
-      // 4) Model Management (ASR + Voiceprint, locked while recording/refining/importing)
+      // 4) Model Management (unified Fluent card spacing & breathable row heights)
       std::wstring modelSecTitle = isModelLocked ? L"模型管理（录制/转写中已锁定）" : L"模型管理（models\\）";
       d2d.drawText(modelSecTitle, D2D1::RectF(sx, sy, sx + cw, sy + 18.f),
                    isModelLocked ? theme.textDisabled : theme.textSecondary, 11.5f, 500);
-      sy += 22.f;
+      sy += 24.f;
 
       size_t shownAsr = std::min<size_t>(3, scanned.asrModels.size());
-      float asrCardH = 28.f + std::max<size_t>(1, shownAsr) * 22.f;
+      float asrCardH = 34.f + std::max<size_t>(1, shownAsr) * 30.f + 6.f;
       D2D1_RECT_F asrCard = D2D1::RectF(sx, sy, sx + cw, sy + asrCardH);
       d2d.fillRR(asrCard, 6.f, theme.surfaceCard);
       d2d.drawRR(asrCard, 6.f, theme.strokeSubtle, 1.f);
-      d2d.drawText(L"语音识别模型", D2D1::RectF(sx + 10.f, sy + 5.f, sx + cw - 76.f, sy + 22.f), theme.textDisabled, 10.5f, 500);
+      d2d.drawText(L"语音识别模型", D2D1::RectF(sx + 12.f, sy + 5.f, sx + cw - 76.f, sy + 28.f), theme.textSecondary, 11.f, 500);
       std::wstring asrStatus = scanned.hasRunnableAsr() ? L"已就绪"
                              : (!scanned.asrModels.empty() ? L"缺 VAD" : L"未放置");
-      d2d.drawText(asrStatus, D2D1::RectF(sx + cw - 72.f, sy + 5.f, sx + cw - 10.f, sy + 22.f),
+      d2d.drawText(asrStatus, D2D1::RectF(sx + cw - 72.f, sy + 5.f, sx + cw - 12.f, sy + 28.f),
                    scanned.hasRunnableAsr() ? (isModelLocked ? theme.textDisabled : theme.accent) : theme.textDisabled,
-                   10.5f, 500, 2);
+                   11.f, 500, 2);
+      d2d.drawLine(sx + 10.f, sy + 30.f, sx + cw - 10.f, sy + 30.f, theme.strokeSubtle, 1.f);
 
-      float my = sy + 24.f;
+      float my = sy + 34.f;
       if (scanned.asrModels.empty()) {
-        d2d.drawText(L"未检测到 .tzf 模型", D2D1::RectF(sx + 10.f, my, sx + cw - 10.f, my + 20.f), theme.textSecondary, 11.5f);
+        d2d.drawText(L"未检测到 .tzf 模型", D2D1::RectF(sx + 12.f, my, sx + cw - 12.f, my + 28.f), theme.textSecondary, 12.f);
       } else {
         for (size_t i = 0; i < shownAsr; ++i) {
           const auto &m = scanned.asrModels[i];
           bool isCur = (m.langCode == cfg.lang);
           std::string rowId = "sel_asr_" + std::to_string(i);
-          D2D1_RECT_F rowRc = D2D1::RectF(sx + 4.f, my, sx + cw - 4.f, my + 21.f);
+          D2D1_RECT_F rowRc = D2D1::RectF(sx + 6.f, my, sx + cw - 6.f, my + 28.f);
           addHit(rowRc, rowId, !isModelLocked);
           if (!isModelLocked && isHover(rowId)) d2d.fillRR(rowRc, 4.f, theme.surfaceCardHover);
           std::wstring rowLabel = (isCur ? L"● " : L"○ ") + m.displayName;
-          d2d.drawText(rowLabel, D2D1::RectF(sx + 10.f, my, sx + cw - 72.f, my + 21.f),
+          d2d.drawText(rowLabel, D2D1::RectF(sx + 12.f, my, sx + cw - 72.f, my + 28.f),
                        isModelLocked ? theme.textDisabled : (isCur ? theme.accent : theme.textPrimary),
-                       11.5f, isCur ? 600 : 400);
+                       12.f, isCur ? 600 : 400);
           std::wstring rightTag;
           if (isCur) {
             rightTag = L"已启用";
@@ -1151,50 +1152,53 @@ struct App {
             swprintf(szBuf, 32, L"%.1f MiB", (double)m.sizeBytes / (1024.0 * 1024.0));
             rightTag = szBuf;
           }
-          d2d.drawText(rightTag, D2D1::RectF(sx + cw - 72.f, my, sx + cw - 10.f, my + 21.f),
+          d2d.drawText(rightTag, D2D1::RectF(sx + cw - 72.f, my, sx + cw - 12.f, my + 28.f),
                        isModelLocked ? theme.textDisabled : (isCur ? theme.accent : theme.textSecondary),
-                       10.5f, isCur ? 500 : 400, 2, !isCur);
-          my += 22.f;
+                       11.f, isCur ? 500 : 400, 2, !isCur);
+          my += 30.f;
         }
       }
-      sy += asrCardH + 8.f;
+      sy += asrCardH + 10.f;
 
-      // Voiceprint Model Card
-      D2D1_RECT_F vpCard = D2D1::RectF(sx, sy, sx + cw, sy + 50.f);
+      // Voiceprint Model Card (matching header + divider + 32px content row)
+      float vpCardH = 70.f;
+      D2D1_RECT_F vpCard = D2D1::RectF(sx, sy, sx + cw, sy + vpCardH);
       d2d.fillRR(vpCard, 6.f, theme.surfaceCard);
       d2d.drawRR(vpCard, 6.f, theme.strokeSubtle, 1.f);
-      d2d.drawText(L"声纹识别模型", D2D1::RectF(sx + 10.f, sy + 5.f, sx + cw - 76.f, sy + 22.f), theme.textDisabled, 10.5f, 500);
+      d2d.drawText(L"声纹识别模型", D2D1::RectF(sx + 12.f, sy + 5.f, sx + cw - 76.f, sy + 28.f), theme.textSecondary, 11.f, 500);
       bool hasVp = !scanned.voiceprintModels.empty();
       bool vpReady = hasVp && scanned.voiceprintModels.front().runtimeReady;
       std::wstring vpStatus = vpReady ? L"已就绪" : (hasVp ? L"缺 ORT" : L"未放置");
-      d2d.drawText(vpStatus, D2D1::RectF(sx + cw - 72.f, sy + 5.f, sx + cw - 10.f, sy + 22.f),
-                   vpReady ? (isModelLocked ? theme.textDisabled : theme.accent) : theme.textDisabled, 10.5f, 500, 2);
+      d2d.drawText(vpStatus, D2D1::RectF(sx + cw - 72.f, sy + 5.f, sx + cw - 12.f, sy + 28.f),
+                   vpReady ? (isModelLocked ? theme.textDisabled : theme.accent) : theme.textDisabled, 11.f, 500, 2);
+      d2d.drawLine(sx + 10.f, sy + 30.f, sx + cw - 10.f, sy + 30.f, theme.strokeSubtle, 1.f);
+
       std::wstring vpName = hasVp ? scanned.voiceprintModels.front().displayName : L"放入声纹 .onnx 后自动识别";
-      d2d.drawText(vpName, D2D1::RectF(sx + 10.f, sy + 25.f, sx + cw - 68.f, sy + 46.f),
-                   isModelLocked ? theme.textDisabled : (hasVp ? theme.textPrimary : theme.textSecondary), 11.5f);
+      d2d.drawText(vpName, D2D1::RectF(sx + 12.f, sy + 34.f, sx + cw - 76.f, sy + 64.f),
+                   isModelLocked ? theme.textDisabled : (hasVp ? theme.textPrimary : theme.textSecondary), 12.f);
       if (vpReady) {
-        D2D1_RECT_F vpTog = D2D1::RectF(sx + cw - 64.f, sy + 24.f, sx + cw - 8.f, sy + 45.f);
+        D2D1_RECT_F vpTog = D2D1::RectF(sx + cw - 68.f, sy + 37.f, sx + cw - 10.f, sy + 61.f);
         addHit(vpTog, "btn_toggle_vp", !isModelLocked);
         d2d.fillRR(vpTog, 4.f, (!isModelLocked && isHover("btn_toggle_vp")) ? theme.surfaceCardHover : theme.surfaceBase);
         d2d.drawRR(vpTog, 4.f, (!isModelLocked && cfg.voiceprintEnabled) ? theme.accent : theme.strokeSubtle, 1.f);
         d2d.drawText(cfg.voiceprintEnabled ? L"☑ 启用" : L"☐ 启用", vpTog,
                      isModelLocked ? theme.textDisabled : (cfg.voiceprintEnabled ? theme.accent : theme.textSecondary),
-                     10.5f, 500, 1);
+                     11.f, 500, 1);
       }
-      sy += 58.f;
+      sy += vpCardH + 10.f;
 
       // Refresh + Open models folder buttons
       float bw2 = (cw - 8.f) * 0.5f;
-      D2D1_RECT_F refRc = D2D1::RectF(sx, sy, sx + bw2, sy + 28.f);
-      D2D1_RECT_F opnRc = D2D1::RectF(sx + bw2 + 8.f, sy, sx + cw, sy + 28.f);
+      D2D1_RECT_F refRc = D2D1::RectF(sx, sy, sx + bw2, sy + 32.f);
+      D2D1_RECT_F opnRc = D2D1::RectF(sx + bw2 + 8.f, sy, sx + cw, sy + 32.f);
       addHit(refRc, "btn_refresh_models", !isModelLocked);
       addHit(opnRc, "btn_open_models");
       d2d.fillRR(refRc, 5.f, (!isModelLocked && isHover("btn_refresh_models")) ? theme.surfaceCardHover : theme.surfaceCard);
       d2d.drawRR(refRc, 5.f, theme.strokeSubtle, 1.f);
-      d2d.drawText(L"刷新列表", refRc, isModelLocked ? theme.textDisabled : theme.textPrimary, 11.5f, 400, 1);
+      d2d.drawText(L"刷新列表", refRc, isModelLocked ? theme.textDisabled : theme.textPrimary, 12.f, 400, 1);
       d2d.fillRR(opnRc, 5.f, isHover("btn_open_models") ? theme.surfaceCardHover : theme.surfaceCard);
       d2d.drawRR(opnRc, 5.f, theme.strokeSubtle, 1.f);
-      d2d.drawText(L"打开目录", opnRc, theme.textPrimary, 11.5f, 400, 1);
+      d2d.drawText(L"打开目录", opnRc, theme.textPrimary, 12.f, 400, 1);
 
       // 5) GestureDuo / SnapKit unified 40px Developer Card at bottom of drawer
       float devY = H - 72.f;
