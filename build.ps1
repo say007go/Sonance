@@ -7,13 +7,19 @@ param(
   [switch]$Test,
   [switch]$Smoke,
   [switch]$Package,
-  [string]$Version = "v1.0",
+  [string]$Version = "v1.0.5",
+  [switch]$Regression,
+  [switch]$DeviceCheck,
   [string]$LlvmDir = "D:\Programs\llvm-mingw-20261215-ucrt-x86_64",
   [string]$RustDir = "D:\Programs\Rust",
   [string]$BuildRoot = "D:\Workspace\Antigravity\sonance-build"
 )
 
 $ErrorActionPreference = "Stop"
+if ($Version -notmatch '^v[0-9]+(\.[0-9]+){1,3}$') { throw "Unexpected version" }
+if ($DeviceCheck) { $Regression=$true }
+if ($Regression -and $Package) { throw "Use separate builds for regression and release." }
+if ($Package -or $Regression) { $Test=$true; $Smoke=$true }
 $projDir = $PSScriptRoot
 $srcDir  = Join-Path $projDir "src"
 $objDir  = Join-Path $BuildRoot "obj"
@@ -24,6 +30,20 @@ $tinyLib = Join-Path $tinyDir "target\release\libtinyasr.a"
 $outExe  = Join-Path $projDir "Sonance.exe"
 
 New-Item -ItemType Directory -Force -Path $objDir | Out-Null
+
+if ($Regression) {
+  $run = Join-Path $BuildRoot ("regression-" + [guid]::NewGuid().ToString("N"))
+  $fixture=Join-Path $BuildRoot 'dialog_2spk.wav'
+  if (!(Test-Path -LiteralPath $fixture)) { throw "Missing regression fixture: $fixture" }
+  New-Item -ItemType Directory -Path $run | Out-Null
+  Copy-Item -LiteralPath $fixture -Destination $run
+  $qaModels=New-Item -ItemType Directory -Path (Join-Path $run "models")
+  foreach ($asset in "zh.tzf","silero_vad.onnx","tinypar.tpar","onnxruntime.dll","3dspeaker_campplus_zh.onnx") {
+    Copy-Item -LiteralPath (Join-Path $projDir "models\$asset") -Destination $qaModels.FullName
+  }
+  $outExe=Join-Path $run "QA.exe"
+  Write-Host "Regression output $run"
+}
 
 $clang   = Join-Path $LlvmDir "bin\clang++.exe"
 $windres = Join-Path $LlvmDir "bin\llvm-windres.exe"
@@ -76,6 +96,9 @@ $flags = @(
   "-o", $outExe
 )
 
+$flags += ('-DSONANCE_VERSION=L"' + $Version + '"')
+if ($Regression) { $flags += "-DSONANCE_QA" }
+if ($DeviceCheck) { $flags += "-DSONANCE_DEVICE_CHECK" }
 & $clang @flags
 if ($LASTEXITCODE -ne 0) { throw "clang++ link failed" }
 
@@ -84,16 +107,19 @@ Write-Host ("Built {0} ({1:N1} KB)" -f $info.FullName, ($info.Length / 1KB))
 
 if ($Test) {
   Write-Host "[TEST] Running Sonance.exe --test..."
-  $testModels = Join-Path $BuildRoot "models"
+  $testModels = Join-Path (Split-Path $outExe) "models"
   $argsList = @("--test")
-  if (Test-Path $testModels) { $argsList += "--models=$testModels" }
+  if (!(Test-Path $testModels)) { throw "Missing model directory" }
+  if (Test-Path $testModels) { $argsList += "--models=`"$testModels`"" }
   $p = Start-Process -FilePath $outExe -ArgumentList $argsList -Wait -PassThru -NoNewWindow
   if ($p.ExitCode -ne 0) { throw "Self-test failed with exit code $($p.ExitCode)" }
 }
 
 if ($Smoke) {
   Write-Host "[SMOKE] Running Sonance.exe --smoke..."
-  $p = Start-Process -FilePath $outExe -ArgumentList "--smoke" -Wait -PassThru
+  $p = Start-Process -FilePath $outExe -ArgumentList "--smoke" -PassThru -WindowStyle Hidden
+  if (!$p.WaitForExit(240000)) { throw "Window verification timed out: PID $($p.Id)" }
+  if ($Regression -and $p.ExitCode -eq 0) { Get-Content (Join-Path $run "qa-result.txt") -ErrorAction Stop }
   if ($p.ExitCode -ne 0) { throw "Smoke test failed with exit code $($p.ExitCode)" }
   Write-Host "[PASS] Smoke window created and exited cleanly."
 }
@@ -101,12 +127,14 @@ if ($Smoke) {
 if ($Package) {
   Write-Host "[PACKAGE] Assembling clean portable release bundle ($Version)..."
   $relRoot = Join-Path $projDir "release"
-  $pkgName = "Sonance-$Version-win-x64"
-  $pkgDir  = Join-Path $relRoot $pkgName
-  $zipPath = Join-Path $relRoot "$pkgName.zip"
-
-  Remove-Item $pkgDir -Recurse -Force -ErrorAction SilentlyContinue
-  Remove-Item $zipPath -Force -ErrorAction SilentlyContinue
+  $revision=0
+  do {
+    $suffix=if ($revision) { "-r$revision" } else { "" }
+    $pkgName="Sonance-$Version-win-x64$suffix"
+    $pkgDir=Join-Path $relRoot $pkgName
+    $zipPath=Join-Path $relRoot "$pkgName.zip"
+    ++$revision
+  } while ((Test-Path -LiteralPath $pkgDir) -or (Test-Path -LiteralPath $zipPath))
   New-Item -ItemType Directory -Force -Path $pkgDir | Out-Null
 
   Copy-Item $outExe (Join-Path $pkgDir "Sonance.exe") -Force
@@ -114,20 +142,20 @@ if ($Package) {
   Copy-Item (Join-Path $projDir "LICENSE") (Join-Path $pkgDir "LICENSE") -Force
 
   $modelsSrc = Join-Path $projDir "models"
-  if (Test-Path $modelsSrc) {
-    $modelsDst = Join-Path $pkgDir "models"
-    New-Item -ItemType Directory -Force -Path $modelsDst | Out-Null
-    Copy-Item (Join-Path $modelsSrc "*") $modelsDst -Force
+  $modelsDst = Join-Path $pkgDir "models"
+  New-Item -ItemType Directory -Path $modelsDst | Out-Null
+  $models = @("zh.tzf","tinypar.tpar","silero_vad.onnx","3dspeaker_campplus_zh.onnx","onnxruntime.dll")
+  foreach ($name in $models) {
+    $file=Get-Item -LiteralPath (Join-Path $modelsSrc $name)
+    if ($file.PSIsContainer -or !$file.Length -or $file.LinkType) { throw "Invalid release file $name" }
+    Copy-Item -LiteralPath $file.FullName -Destination $modelsDst
+  }
+  $allowed=@("README.md","LICENSE","Sonance.exe") + @($models | ForEach-Object { Join-Path "models" $_ })
+  foreach ($item in Get-ChildItem -LiteralPath $pkgDir -File -Recurse -Force) {
+    if ([IO.Path]::GetRelativePath($pkgDir,$item.FullName) -notin $allowed) { throw "Unexpected package file" }
   }
 
-  # Safety check: ensure zero private/personal files leaked into release bundle
-  foreach ($forbidden in @("SPEC.md", "HANDOFF.md", "AGENTS.md", "config.json", "recordings")) {
-    if (Test-Path (Join-Path $pkgDir $forbidden)) {
-      throw "Release audit failed: forbidden private item found: $forbidden"
-    }
-  }
-
-  Compress-Archive -Path "$pkgDir\*" -DestinationPath $zipPath -CompressionLevel Optimal -Force
+  Compress-Archive -Path "$pkgDir\*" -DestinationPath $zipPath -CompressionLevel Optimal
   $zInfo = Get-Item $zipPath
   Write-Host ("[PASS] Release bundle ready: {0} ({1:N2} MiB)" -f $zInfo.FullName, ($zInfo.Length / 1MB))
 }

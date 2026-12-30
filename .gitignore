@@ -24,3 +24,7 @@ recordings/
 # OS files
 .DS_Store
 Thumbs.db
+sonance.recovery
+*.sonance.parts
+*.sonance.pending
+*.sonance.draft

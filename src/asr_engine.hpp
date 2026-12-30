@@ -32,43 +32,59 @@ struct ScannedModels {
 };
 
 inline std::wstring friendlyLangName(const std::string &code) {
-  if (code == "zh" || code == "zh-Hans") return L"简体中文 (" + utf8ToWide(code) + L")";
-  if (code == "zh-Hant") return L"繁體中文 (" + utf8ToWide(code) + L")";
-  if (code == "en") return L"English (en)";
-  if (code == "ja") return L"日本語 (ja)";
-  if (code == "ko") return L"한국어 (ko)";
-  if (code == "yue") return L"粤语 (yue)";
-  if (code == "ru") return L"Русский (ru)";
-  if (code == "de") return L"Deutsch (de)";
-  if (code == "fr") return L"Français (fr)";
-  if (code == "es") return L"Español (es)";
+  if (code == "zh" || code == "zh-Hans")
+    return L"简体中文 (" + utf8ToWide(code) + L")";
+  if (code == "zh-Hant")
+    return L"繁體中文 (" + utf8ToWide(code) + L")";
+  if (code == "en")
+    return L"English (en)";
+  if (code == "ja")
+    return L"日本語 (ja)";
+  if (code == "ko")
+    return L"한국어 (ko)";
+  if (code == "yue")
+    return L"粤语 (yue)";
+  if (code == "ru")
+    return L"Русский (ru)";
+  if (code == "de")
+    return L"Deutsch (de)";
+  if (code == "fr")
+    return L"Français (fr)";
+  if (code == "es")
+    return L"Español (es)";
   return utf8ToWide(code);
 }
 
 inline std::string inferLangFromFileName(const std::wstring &fname) {
   std::string s = wideToUtf8(fname);
   size_t dot = s.rfind('.');
-  if (dot != std::string::npos) s = s.substr(0, dot);
+  if (dot != std::string::npos)
+    s = s.substr(0, dot);
   // strip common prefixes if any
-  if (s.rfind("tinyasr_", 0) == 0) s = s.substr(8);
-  if (s.rfind("tinyasr-", 0) == 0) s = s.substr(8);
-  if (s.empty()) return "zh";
+  if (s.rfind("tinyasr_", 0) == 0)
+    s = s.substr(8);
+  if (s.rfind("tinyasr-", 0) == 0)
+    s = s.substr(8);
+  if (s.empty())
+    return "zh";
   return s;
 }
 
 inline ScannedModels scanModelsDir(const std::wstring &modelsDir) {
   ScannedModels res;
   res.modelsDir = modelsDir;
-  if (!dirExistsW(modelsDir)) return res;
+  if (!dirExistsW(modelsDir))
+    return res;
 
-  bool hasOrtDll = fileExistsW(modelsDir + L"\\onnxruntime.dll") ||
-                   fileExistsW(getExeDir() + L"\\onnxruntime.dll");
+  bool hasOrtDll = fileExistsW(modelsDir + L"\\onnxruntime.dll") || fileExistsW(getExeDir() + L"\\onnxruntime.dll");
 
   WIN32_FIND_DATAW fd{};
   HANDLE h = FindFirstFileW((modelsDir + L"\\*").c_str(), &fd);
-  if (h == INVALID_HANDLE_VALUE) return res;
+  if (h == INVALID_HANDLE_VALUE)
+    return res;
   do {
-    if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
+    if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
+      continue;
     std::wstring name = fd.cFileName;
     std::wstring lower = name;
     std::transform(lower.begin(), lower.end(), lower.begin(), ::towlower);
@@ -84,10 +100,12 @@ inline ScannedModels scanModelsDir(const std::wstring &modelsDir) {
       e.sizeBytes = sz;
       res.asrModels.push_back(std::move(e));
     } else if (lower.size() > 5 && lower.substr(lower.size() - 5) == L".tpar") {
-      if (res.paraPath.empty()) res.paraPath = full;
+      if (res.paraPath.empty())
+        res.paraPath = full;
     } else if (lower.size() > 5 && lower.substr(lower.size() - 5) == L".onnx") {
       if (lower.find(L"vad") != std::wstring::npos) {
-        if (res.vadPath.empty()) res.vadPath = full;
+        if (res.vadPath.empty())
+          res.vadPath = full;
       } else {
         VoiceprintEntry vp;
         vp.filePath = full;
@@ -101,8 +119,10 @@ inline ScannedModels scanModelsDir(const std::wstring &modelsDir) {
 
   // Put Chinese first if present
   std::sort(res.asrModels.begin(), res.asrModels.end(), [](const AsrModelEntry &a, const AsrModelEntry &b) {
-    if (a.langCode == "zh" && b.langCode != "zh") return true;
-    if (b.langCode == "zh" && a.langCode != "zh") return false;
+    if (a.langCode == "zh" && b.langCode != "zh")
+      return true;
+    if (b.langCode == "zh" && a.langCode != "zh")
+      return false;
     return a.langCode < b.langCode;
   });
   return res;
@@ -121,8 +141,8 @@ public:
 
   static uint32_t libraryVersion() { return tinyasr_version(); }
 
-  bool load(const std::wstring &tzfPath, const std::wstring &vadPath,
-            const std::wstring &paraPath, uint32_t threads, std::string &errOut) {
+  bool load(const std::wstring &tzfPath, const std::wstring &vadPath, const std::wstring &paraPath, uint32_t threads,
+            std::string &errOut) {
     unload();
     char err[512]{};
     std::string tzfU8 = wideToUtf8(tzfPath);
@@ -135,7 +155,11 @@ public:
     if (!paraPath.empty() && fileExistsW(paraPath)) {
       char perr[512]{};
       std::string paraU8 = wideToUtf8(paraPath);
-      tinyasr_set_para_file(models_, paraU8.c_str(), perr, sizeof(perr));
+      if (!tinyasr_set_para_file(models_, paraU8.c_str(), perr, sizeof(perr))) {
+        errOut = std::string("分段模型无效，请更换或移出：") + perr;
+        unload();
+        return false;
+      }
     }
     tinyasr_set_threads(models_, threads > 0 ? threads : 4);
     loadedTzf_ = tzfPath;
@@ -145,7 +169,8 @@ public:
     uint32_t n = tinyasr_lang_count(models_);
     for (uint32_t i = 0; i < n; ++i) {
       const char *lc = tinyasr_lang(models_, i);
-      if (lc && lc[0]) langs_.emplace_back(lc);
+      if (lc && lc[0])
+        langs_.emplace_back(lc);
     }
     return true;
   }
@@ -166,14 +191,18 @@ public:
 
   std::string pickLanguage(const std::string &preferred) const {
     for (const auto &l : langs_) {
-      if (_stricmp(l.c_str(), preferred.c_str()) == 0) return l;
+      if (_stricmp(l.c_str(), preferred.c_str()) == 0)
+        return l;
     }
     return langs_.empty() ? preferred : langs_.front();
   }
 
   bool startSession(const std::string &lang, std::string &errOut) {
     endSession();
-    if (!models_) { errOut = "模型尚未加载"; return false; }
+    if (!models_) {
+      errOut = "模型尚未加载";
+      return false;
+    }
     char err[512]{};
     std::string chosen = pickLanguage(lang);
     session_ = tinyasr_session_new(models_, chosen.c_str(), nullptr, 0, 0, err, sizeof(err));
@@ -185,15 +214,19 @@ public:
   }
 
   void pushSessionPcm(const float *pcm, size_t count, const StreamCallbacks &cb) {
-    if (!session_ || !pcm || count == 0) return;
+    if (!session_ || !pcm || count == 0)
+      return;
     const char *json = tinyasr_session_push(session_, pcm, count);
-    if (json && json[0]) dispatchEvents(json, cb);
+    if (json && json[0])
+      dispatchEvents(json, cb);
   }
 
   void finishSession(const StreamCallbacks &cb) {
-    if (!session_) return;
+    if (!session_)
+      return;
     const char *json = tinyasr_session_finish(session_);
-    if (json && json[0]) dispatchEvents(json, cb);
+    if (json && json[0])
+      dispatchEvents(json, cb);
     endSession();
   }
 
@@ -206,13 +239,14 @@ public:
 
   // Offline file transcription (chunked streaming into tinyasr_file)
   bool transcribePcmStream(
-      const std::string &lang,
-      const std::function<size_t(std::vector<float> &buf)> &readNextChunk,
+      const std::string &lang, const std::function<size_t(std::vector<float> &buf)> &readNextChunk,
       const std::function<void(float progress, const std::vector<TimedWord> &partialWords)> &onProgress,
-      const std::atomic<bool> &cancelFlag,
-      std::vector<TimedWord> &outWords,
-      std::string &errOut) {
-    if (!models_) { errOut = "模型尚未加载"; return false; }
+      const std::atomic<bool> &cancelFlag, std::vector<TimedWord> &outWords, std::string &errOut,
+      double duration = 0) {
+    if (!models_) {
+      errOut = "模型尚未加载";
+      return false;
+    }
     char err[512]{};
     std::string chosen = pickLanguage(lang);
     tinyasr_file *f = tinyasr_file_new(models_, chosen.c_str(), 0, err, sizeof(err));
@@ -224,7 +258,8 @@ public:
     auto drain = [&]() {
       while (!cancelFlag.load()) {
         const char *js = tinyasr_file_next(f);
-        if (!js) break;
+        if (!js)
+          break;
         parseWordArray(js, outWords);
       }
     };
@@ -232,16 +267,20 @@ public:
     std::vector<float> chunk;
     while (!cancelFlag.load()) {
       size_t got = readNextChunk(chunk);
-      if (got == 0) break;
+      if (got == 0)
+        break;
       tinyasr_file_push(f, chunk.data(), got);
       drain();
-      if (onProgress) onProgress(std::clamp(tinyasr_file_progress(f), 0.0f, 0.99f), outWords);
+      if (onProgress)
+        onProgress(duration > 0 ? std::clamp(float(tinyasr_file_position(f) / duration), 0.f, 0.99f) : -1.f,
+                   outWords);
     }
 
     if (!cancelFlag.load()) {
       tinyasr_file_finish(f);
       drain();
-      if (onProgress) onProgress(1.0f, outWords);
+      if (onProgress && !cancelFlag && duration > 0)
+        onProgress(0.99f, outWords);
     }
 
     tinyasr_file_free(f);
@@ -250,48 +289,62 @@ public:
 
 private:
   static void extractWords(const Json &arr, std::vector<TimedWord> &out) {
-    if (arr.type != Json::Array) return;
+    if (arr.type != Json::Array)
+      return;
     for (const auto &item : arr.arr) {
-      if (item.type != Json::Object) continue;
+      if (item.type != Json::Object)
+        continue;
       TimedWord w;
       w.text = item.getStr("text");
       w.start = item.getNum("start", 0.0);
       w.end = item.getNum("end", w.start);
       w.join = item.getBool("join", false);
-      if (!w.text.empty()) out.push_back(std::move(w));
+      if (!w.text.empty())
+        out.push_back(std::move(w));
     }
   }
 
   static void parseWordArray(const char *jsonText, std::vector<TimedWord> &out) {
     Json root;
-    if (!parseJson(jsonText, root)) return;
-    if (root.type == Json::Array) extractWords(root, out);
+    if (!parseJson(jsonText, root))
+      return;
+    if (root.type == Json::Array)
+      extractWords(root, out);
   }
 
   static void dispatchEvents(const char *jsonText, const StreamCallbacks &cb) {
     Json root;
-    if (!parseJson(jsonText, root) || root.type != Json::Array) return;
+    if (!parseJson(jsonText, root) || root.type != Json::Array)
+      return;
     for (const auto &ev : root.arr) {
-      if (ev.type != Json::Object) continue;
+      if (ev.type != Json::Object)
+        continue;
       std::string type = ev.getStr("type");
       if (type == "commit") {
         std::vector<TimedWord> words;
-        if (const Json *w = ev.get("words")) extractWords(*w, words);
-        if (!words.empty() && cb.onCommit) cb.onCommit(words);
+        if (const Json *w = ev.get("words"))
+          extractWords(*w, words);
+        if (!words.empty() && cb.onCommit)
+          cb.onCommit(words);
       } else if (type == "replace") {
         std::vector<TimedWord> words;
-        if (const Json *w = ev.get("words")) extractWords(*w, words);
-        if (!words.empty() && cb.onReplace) cb.onReplace(words);
+        if (const Json *w = ev.get("words"))
+          extractWords(*w, words);
+        if (!words.empty() && cb.onReplace)
+          cb.onReplace(words);
       } else if (type == "partial") {
         std::vector<TimedWord> openWords;
         std::vector<TimedWord> tailWords;
-        if (const Json *o = ev.get("open")) extractWords(*o, openWords);
-        if (const Json *t = ev.get("tail")) extractWords(*t, tailWords);
+        if (const Json *o = ev.get("open"))
+          extractWords(*o, openWords);
+        if (const Json *t = ev.get("tail"))
+          extractWords(*t, tailWords);
         std::string tailText = wordsToPlainText(tailWords);
         if (tailText.empty() && !openWords.empty()) {
           tailText = wordsToPlainText(openWords);
         }
-        if (cb.onPartial) cb.onPartial(openWords, tailText);
+        if (cb.onPartial)
+          cb.onPartial(openWords, tailText);
       }
     }
   }

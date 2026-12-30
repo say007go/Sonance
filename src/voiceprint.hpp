@@ -17,9 +17,11 @@ inline void fft512(std::complex<float> *a) {
   constexpr int N = 512;
   for (int i = 1, j = 0; i < N; ++i) {
     int bit = N >> 1;
-    for (; j & bit; bit >>= 1) j ^= bit;
+    for (; j & bit; bit >>= 1)
+      j ^= bit;
     j ^= bit;
-    if (i < j) std::swap(a[i], a[j]);
+    if (i < j)
+      std::swap(a[i], a[j]);
   }
   for (int len = 2; len <= N; len <<= 1) {
     float ang = -2.0f * 3.14159265358979323846f / (float)len;
@@ -66,9 +68,12 @@ struct FilterBank80 {
       for (int k = 0; k < kSpecSize; ++k) {
         float hz = (float)k * binHz;
         float w = 0.0f;
-        if (hz >= left && hz <= center && center > left) w = (hz - left) / (center - left);
-        else if (hz > center && hz <= right && right > center) w = (right - hz) / (right - center);
-        if (w > 1e-6f) melFilters[m].emplace_back(k, w);
+        if (hz >= left && hz <= center && center > left)
+          w = (hz - left) / (center - left);
+        else if (hz > center && hz <= right && right > center)
+          w = (right - hz) / (right - center);
+        if (w > 1e-6f)
+          melFilters[m].emplace_back(k, w);
       }
     }
   }
@@ -76,7 +81,8 @@ struct FilterBank80 {
   // Returns number of frames; outFeats has shape [frames * 80]
   int compute(const float *pcm, size_t n, std::vector<float> &outFeats) const {
     outFeats.clear();
-    if (!pcm || n < kFrameLen) return 0;
+    if (!pcm || n < kFrameLen)
+      return 0;
     int numFrames = (int)((n - kFrameLen) / kFrameHop) + 1;
     outFeats.resize((size_t)numFrames * kNumBins);
 
@@ -88,7 +94,8 @@ struct FilterBank80 {
       size_t off = (size_t)f * kFrameHop;
       // Remove DC per frame + pre-emphasis 0.97 + window
       float dc = 0.0f;
-      for (int i = 0; i < kFrameLen; ++i) dc += pcm[off + i];
+      for (int i = 0; i < kFrameLen; ++i)
+        dc += pcm[off + i];
       dc /= (float)kFrameLen;
 
       float prev = pcm[off] - dc;
@@ -98,7 +105,8 @@ struct FilterBank80 {
         prev = cur;
         fftBuf[i] = std::complex<float>(pre * window[i], 0.0f);
       }
-      for (int i = kFrameLen; i < kFftSize; ++i) fftBuf[i] = {0.0f, 0.0f};
+      for (int i = kFrameLen; i < kFftSize; ++i)
+        fftBuf[i] = {0.0f, 0.0f};
       fft512(fftBuf);
 
       for (int k = 0; k < kSpecSize; ++k) {
@@ -109,7 +117,8 @@ struct FilterBank80 {
       float *row = &outFeats[(size_t)f * kNumBins];
       for (int m = 0; m < kNumBins; ++m) {
         float e = 0.0f;
-        for (const auto &kv : melFilters[m]) e += power[kv.first] * kv.second;
+        for (const auto &kv : melFilters[m])
+          e += power[kv.first] * kv.second;
         float logE = std::log(std::max(e, 1e-10f));
         row[m] = logE;
         mean[m] += (double)logE;
@@ -117,10 +126,12 @@ struct FilterBank80 {
     }
 
     // Utterance-level Cepstral Mean Normalization (CMN)
-    for (int m = 0; m < kNumBins; ++m) mean[m] /= (double)numFrames;
+    for (int m = 0; m < kNumBins; ++m)
+      mean[m] /= (double)numFrames;
     for (int f = 0; f < numFrames; ++f) {
       float *row = &outFeats[(size_t)f * kNumBins];
-      for (int m = 0; m < kNumBins; ++m) row[m] -= (float)mean[m];
+      for (int m = 0; m < kNumBins; ++m)
+        row[m] -= (float)mean[m];
     }
     return numFrames;
   }
@@ -134,6 +145,12 @@ inline const FilterBank80 &sharedFilterBank() {
 } // namespace fbank
 
 // ── Dynamic ONNX Runtime Voiceprint Engine (zero static ORT dependency) ─────
+struct SpeakerStats {
+  size_t total = 0, extracted = 0, labeled = 0, errors = 0, speakers = 0;
+  double seconds = 0, covered = 0;
+  int percent() const { return seconds > 0 ? int(100 * std::min(1., covered / seconds) + 0.00001) : 0; }
+  bool complete() const { return total && !errors && labeled == total; }
+};
 class VoiceprintEngine {
 public:
   ~VoiceprintEngine() { unload(); }
@@ -156,7 +173,8 @@ public:
 
     // Request API version 17 (compatible across ORT 1.17 - 1.22+)
     api_ = getBase()->GetApi(17);
-    if (!api_) api_ = getBase()->GetApi(ORT_API_VERSION);
+    if (!api_)
+      api_ = getBase()->GetApi(ORT_API_VERSION);
     if (!api_) {
       errOut = "onnxruntime.dll 版本不兼容";
       unload();
@@ -164,14 +182,21 @@ public:
     }
 
     auto check = [&](OrtStatus *st) -> bool {
-      if (!st) return true;
+      if (!st)
+        return true;
       errOut = api_->GetErrorMessage(st);
       api_->ReleaseStatus(st);
       return false;
     };
 
-    if (!check(api_->CreateEnv(ORT_LOGGING_LEVEL_ERROR, "sonance_vp", &env_))) { unload(); return false; }
-    if (!check(api_->CreateSessionOptions(&opts_))) { unload(); return false; }
+    if (!check(api_->CreateEnv(ORT_LOGGING_LEVEL_ERROR, "sonance_vp", &env_))) {
+      unload();
+      return false;
+    }
+    if (!check(api_->CreateSessionOptions(&opts_))) {
+      unload();
+      return false;
+    }
     (void)api_->SetIntraOpNumThreads(opts_, 4);
     (void)api_->SetSessionGraphOptimizationLevel(opts_, ORT_ENABLE_EXTENDED);
 
@@ -180,7 +205,10 @@ public:
       return false;
     }
 
-    if (!check(api_->GetAllocatorWithDefaultOptions(&alloc_))) { unload(); return false; }
+    if (!check(api_->GetAllocatorWithDefaultOptions(&alloc_))) {
+      unload();
+      return false;
+    }
     if (!check(api_->CreateCpuMemoryInfo(OrtArenaAllocator, OrtMemTypeDefault, &memInfo_))) {
       unload();
       return false;
@@ -190,8 +218,10 @@ public:
     char *outName = nullptr;
     if (!check(api_->SessionGetInputName(session_, 0, alloc_, &inName)) ||
         !check(api_->SessionGetOutputName(session_, 0, alloc_, &outName))) {
-      if (inName) (void)api_->AllocatorFree(alloc_, inName);
-      if (outName) (void)api_->AllocatorFree(alloc_, outName);
+      if (inName)
+        (void)api_->AllocatorFree(alloc_, inName);
+      if (outName)
+        (void)api_->AllocatorFree(alloc_, outName);
       unload();
       return false;
     }
@@ -205,14 +235,29 @@ public:
 
   void unload() {
     if (api_) {
-      if (memInfo_) { api_->ReleaseMemoryInfo(memInfo_); memInfo_ = nullptr; }
-      if (session_) { api_->ReleaseSession(session_); session_ = nullptr; }
-      if (opts_) { api_->ReleaseSessionOptions(opts_); opts_ = nullptr; }
-      if (env_) { api_->ReleaseEnv(env_); env_ = nullptr; }
+      if (memInfo_) {
+        api_->ReleaseMemoryInfo(memInfo_);
+        memInfo_ = nullptr;
+      }
+      if (session_) {
+        api_->ReleaseSession(session_);
+        session_ = nullptr;
+      }
+      if (opts_) {
+        api_->ReleaseSessionOptions(opts_);
+        opts_ = nullptr;
+      }
+      if (env_) {
+        api_->ReleaseEnv(env_);
+        env_ = nullptr;
+      }
     }
     api_ = nullptr;
     alloc_ = nullptr;
-    if (dll_) { FreeLibrary(dll_); dll_ = nullptr; }
+    if (dll_) {
+      FreeLibrary(dll_);
+      dll_ = nullptr;
+    }
     loadedModel_.clear();
   }
 
@@ -221,19 +266,21 @@ public:
 
   bool extractEmbedding(const float *pcm16k, size_t n, std::vector<float> &embOut) const {
     embOut.clear();
-    if (!session_ || !api_ || !pcm16k || n < 6400) return false; // >= 0.4s
+    if (!session_ || !api_ || !pcm16k || n < 6400)
+      return false; // >= 0.4s
 
     std::vector<float> feats;
     int frames = fbank::sharedFilterBank().compute(pcm16k, n, feats);
-    if (frames < 20) return false;
+    if (frames < 20)
+      return false;
 
     int64_t shape[3] = {1, (int64_t)frames, 80};
     OrtValue *inTensor = nullptr;
-    OrtStatus *st = api_->CreateTensorWithDataAsOrtValue(
-        memInfo_, feats.data(), feats.size() * sizeof(float), shape, 3,
-        ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT, &inTensor);
+    OrtStatus *st = api_->CreateTensorWithDataAsOrtValue(memInfo_, feats.data(), feats.size() * sizeof(float), shape,
+                                                         3, ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT, &inTensor);
     if (st || !inTensor) {
-      if (st) api_->ReleaseStatus(st);
+      if (st)
+        api_->ReleaseStatus(st);
       return false;
     }
 
@@ -243,60 +290,57 @@ public:
     st = api_->Run(session_, nullptr, inNames, &inTensor, 1, outNames, 1, &outTensor);
     api_->ReleaseValue(inTensor);
     if (st || !outTensor) {
-      if (st) api_->ReleaseStatus(st);
+      if (st)
+        api_->ReleaseStatus(st);
       return false;
     }
 
     OrtTensorTypeAndShapeInfo *info = nullptr;
     size_t elemCount = 0;
+    ONNXTensorElementDataType type = ONNX_TENSOR_ELEMENT_DATA_TYPE_UNDEFINED;
     float *outData = nullptr;
     if (!api_->GetTensorTypeAndShape(outTensor, &info) && info) {
-      (void)api_->GetTensorShapeElementCount(info, &elemCount);
+      if (auto e = api_->GetTensorElementType(info, &type))
+        api_->ReleaseStatus(e);
+      if (auto e = api_->GetTensorShapeElementCount(info, &elemCount))
+        api_->ReleaseStatus(e);
       api_->ReleaseTensorTypeAndShapeInfo(info);
     }
-    if (elemCount > 0 && !api_->GetTensorMutableData(outTensor, (void **)&outData) && outData) {
+    if (type == ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT && elemCount > 0 && elemCount <= 8192 &&
+        !api_->GetTensorMutableData(outTensor, (void **)&outData) && outData) {
       embOut.assign(outData, outData + elemCount);
       // L2 normalize
       double norm = 0.0;
-      for (float v : embOut) norm += (double)v * (double)v;
+      for (float v : embOut)
+        norm += (double)v * (double)v;
       norm = std::sqrt(norm);
-      if (norm > 1e-8) {
-        for (float &v : embOut) v = (float)((double)v / norm);
+      if (!std::isfinite(norm) || norm <= 1e-8)
+        embOut.clear();
+      else {
+        for (float &v : embOut)
+          v = (float)((double)v / norm);
       }
     }
     api_->ReleaseValue(outTensor);
     return !embOut.empty();
   }
 
-  // Read 16 kHz mono 16-bit PCM WAV file into float vector
-  static bool readWav16k(const std::wstring &wavPath, std::vector<float> &out) {
-    out.clear();
-    FILE *f = _wfopen(wavPath.c_str(), L"rb");
-    if (!f) return false;
-    fseek(f, 0, SEEK_END);
-    long sz = ftell(f);
-    if (sz <= 44) { fclose(f); return false; }
-    fseek(f, 44, SEEK_SET);
-    size_t samples = (size_t)(sz - 44) / sizeof(int16_t);
-    std::vector<int16_t> raw(samples);
-    size_t rd = fread(raw.data(), sizeof(int16_t), samples, f);
-    fclose(f);
-    out.resize(rd);
-    for (size_t i = 0; i < rd; ++i) out[i] = (float)raw[i] / 32768.0f;
-    return !out.empty();
-  }
+  // Bounded audio windows and online cosine clustering in first-appearance order.
+  int assignSpeakers(std::vector<TimedWord> &words,
+                     const std::function<bool(size_t, size_t, std::vector<float> &)> &read,
+                     const std::atomic<bool> &cancel, SpeakerStats &stats, std::atomic<float> &progress) const {
+    stats = {};
+    progress = 0;
+    constexpr double simThreshold = 0.57, mergeThreshold = 0.52;
 
-  // Segment words into natural sentences, extract embeddings, and cluster speakers (AHC)
-  int assignSpeakers(std::vector<TimedWord> &words, const std::vector<float> &pcm16k,
-                     float simThreshold = 0.52f) const {
-    if (!isLoaded() || words.empty() || pcm16k.size() < 8000) return 0;
+    if (!isLoaded() || words.empty())
+      return 0;
 
     struct Seg {
       size_t startIdx = 0;
       size_t endIdx = 0; // exclusive
       double t0 = 0.0;
       double t1 = 0.0;
-      std::vector<float> emb;
       int cluster = -1;
     };
 
@@ -306,10 +350,12 @@ public:
     double segT0 = 0.0, segT1 = 0.0;
 
     auto isSentenceEnd = [](const std::string &t) {
-      if (t == "\n" || t == "\n\n") return true;
-      if (t.find("。") != std::string::npos || t.find("！") != std::string::npos ||
-          t.find("？") != std::string::npos) return true;
-      if (!t.empty() && (t.back() == '.' || t.back() == '!' || t.back() == '?')) return true;
+      if (t == "\n" || t == "\n\n")
+        return true;
+      if (t.find("。") != std::string::npos || t.find("！") != std::string::npos || t.find("？") != std::string::npos)
+        return true;
+      if (!t.empty() && (t.back() == '.' || t.back() == '!' || t.back() == '?'))
+        return true;
       return false;
     };
 
@@ -317,7 +363,7 @@ public:
       const auto &w = words[i];
       if (w.text == "\n" || w.text == "\n\n") {
         if (inSeg) {
-          segs.push_back({curStart, i, segT0, segT1, {}, -1});
+          segs.push_back({curStart, i, segT0, segT1, -1});
           inSeg = false;
         }
         continue;
@@ -329,99 +375,125 @@ public:
         inSeg = true;
       } else {
         // Also split if there is a long silence gap (> 1.1s) between words
-        if (w.start - segT1 > 1.1 && (segT1 - segT0) >= 0.8) {
-          segs.push_back({curStart, i, segT0, segT1, {}, -1});
+        if (w.start - segT1 > 1.1 || w.end - segT0 > 6.0) {
+          segs.push_back({curStart, i, segT0, segT1, -1});
           curStart = i;
           segT0 = w.start;
         }
         segT1 = std::max(segT1, w.end);
       }
       if (isSentenceEnd(w.text) && (segT1 - segT0) >= 0.9) {
-        segs.push_back({curStart, i + 1, segT0, segT1, {}, -1});
+        segs.push_back({curStart, i + 1, segT0, segT1, -1});
         inSeg = false;
       }
     }
-    if (inSeg) segs.push_back({curStart, words.size(), segT0, segT1, {}, -1});
-    if (segs.empty()) return 0;
+    if (inSeg)
+      segs.push_back({curStart, words.size(), segT0, segT1, -1});
+    if (segs.empty())
+      return 0;
 
-    // Extract voiceprint embeddings for each valid segment
-    std::vector<size_t> validIdx;
-    for (size_t si = 0; si < segs.size(); ++si) {
-      size_t s0 = (size_t)std::max(0.0, std::floor(segs[si].t0 * 16000.0));
-      size_t s1 = (size_t)std::min((double)pcm16k.size(), std::ceil(segs[si].t1 * 16000.0));
-      if (s1 > s0 && (s1 - s0) >= 6400) { // >= 0.4s
-        if (extractEmbedding(pcm16k.data() + s0, s1 - s0, segs[si].emb)) {
-          validIdx.push_back(si);
-        }
-      }
-    }
-    if (validIdx.empty()) return 0;
-
-    // Cosine similarity helper
-    auto cosSim = [](const std::vector<float> &a, const std::vector<float> &b) -> float {
-      if (a.size() != b.size() || a.empty()) return -1.0f;
-      double d = 0.0;
-      for (size_t i = 0; i < a.size(); ++i) d += (double)a[i] * (double)b[i];
-      return (float)d;
+    struct Cluster {
+      std::vector<double> sum;
+      double norm;
     };
-
-    // Average-linkage Agglomerative Hierarchical Clustering (AHC)
-    std::vector<std::vector<size_t>> clusters;
-    for (size_t vi : validIdx) clusters.push_back({vi});
-
-    while (clusters.size() > 1) {
-      float bestSim = -2.0f;
-      size_t bestA = 0, bestB = 0;
-      for (size_t a = 0; a < clusters.size(); ++a) {
-        for (size_t b = a + 1; b < clusters.size(); ++b) {
-          double sum = 0.0;
-          size_t cnt = 0;
-          for (size_t ia : clusters[a]) {
-            for (size_t ib : clusters[b]) {
-              sum += cosSim(segs[ia].emb, segs[ib].emb);
-              ++cnt;
-            }
-          }
-          float avg = (cnt > 0) ? (float)(sum / (double)cnt) : -1.0f;
-          if (avg > bestSim) { bestSim = avg; bestA = a; bestB = b; }
+    std::vector<Cluster> clusters;
+    std::vector<float> pcm, emb;
+    stats.total = segs.size();
+    size_t done = 0;
+    for (auto &seg : segs) {
+      progress = 0.95f * float(done++) / segs.size();
+      stats.seconds += std::max(0., seg.t1 - seg.t0);
+      if (cancel)
+        return 0;
+      size_t begin = size_t(std::max(0., std::floor(seg.t0 * 16000)));
+      size_t end = size_t(std::max(0., std::ceil(seg.t1 * 16000)));
+      if (end <= begin || end - begin < 6400)
+        continue;
+      if (!read(begin, end, pcm) || !extractEmbedding(pcm.data(), pcm.size(), emb)) {
+        ++stats.errors;
+        continue;
+      }
+      ++stats.extracted;
+      double best = simThreshold;
+      size_t id = clusters.size();
+      for (size_t k = 0; k < clusters.size(); ++k) {
+        auto &c = clusters[k];
+        if (c.sum.size() != emb.size() || c.norm <= 0)
+          continue;
+        double dot = 0;
+        for (size_t j = 0; j < emb.size(); ++j)
+          dot += c.sum[j] * emb[j];
+        if (dot / c.norm > best) {
+          best = dot / c.norm;
+          id = k;
         }
       }
-      if (bestSim < simThreshold) break;
-      clusters[bestA].insert(clusters[bestA].end(), clusters[bestB].begin(), clusters[bestB].end());
-      clusters.erase(clusters.begin() + (ptrdiff_t)bestB);
-    }
-
-    // Order clusters by earliest appearance so first speaker is always 说话人 1
-    std::sort(clusters.begin(), clusters.end(), [](const auto &a, const auto &b) {
-      size_t ma = *std::min_element(a.begin(), a.end());
-      size_t mb = *std::min_element(b.begin(), b.end());
-      return ma < mb;
-    });
-
-    for (size_t ci = 0; ci < clusters.size(); ++ci) {
-      for (size_t si : clusters[ci]) segs[si].cluster = (int)(ci + 1);
-    }
-
-    // Propagate speaker label to very short segments from nearest labeled neighbor
-    for (size_t si = 0; si < segs.size(); ++si) {
-      if (segs[si].cluster > 0) continue;
-      int bestSpk = 1;
-      double bestDist = 1e9;
-      for (size_t sj = 0; sj < segs.size(); ++sj) {
-        if (segs[sj].cluster <= 0) continue;
-        double d = std::fabs(segs[si].t0 - segs[sj].t0);
-        if (d < bestDist) { bestDist = d; bestSpk = segs[sj].cluster; }
+      if (id == clusters.size()) {
+        if (end - begin < 12800 || clusters.size() >= 64)
+          continue; // brief interjections cannot seed a new identity
+        clusters.push_back({std::vector<double>(emb.size()), 0});
       }
-      segs[si].cluster = bestSpk;
+      auto &c = clusters[id];
+      double sq = 0;
+      for (size_t j = 0; j < emb.size(); ++j) {
+        c.sum[j] += emb[j];
+        sq += c.sum[j] * c.sum[j];
+      }
+      c.norm = std::sqrt(sq);
+      seg.cluster = int(id + 1);
     }
 
+    // Merge close centers once, preserving order of first appearance.
+    std::vector<int> labels(clusters.size());
+    int count = 0;
+    for (size_t i = 0; i < clusters.size(); ++i) {
+      if (cancel)
+        return 0;
+      auto &a = clusters[i];
+      double best = mergeThreshold;
+      size_t target = i;
+      for (size_t j = 0; j < i; ++j) {
+        auto &b = clusters[j];
+        if (!b.norm || a.sum.size() != b.sum.size())
+          continue;
+        double dot = 0;
+        for (size_t k = 0; k < a.sum.size(); ++k)
+          dot += a.sum[k] * b.sum[k];
+        double score = dot / (a.norm * b.norm);
+        if (score > best) {
+          best = score;
+          target = j;
+        }
+      }
+      if (target == i)
+        labels[i] = ++count;
+      else {
+        labels[i] = labels[target];
+        auto &b = clusters[target];
+        double sq = 0;
+        for (size_t k = 0; k < a.sum.size(); ++k) {
+          b.sum[k] += a.sum[k];
+          sq += b.sum[k] * b.sum[k];
+        }
+        b.norm = std::sqrt(sq);
+        a.norm = 0;
+      }
+    }
+    stats.speakers = count;
+    progress = 0.99f;
+    for (auto &seg : segs)
+      if (seg.cluster > 0) {
+        seg.cluster = labels[seg.cluster - 1];
+        stats.covered += std::max(0., seg.t1 - seg.t0);
+        ++stats.labeled;
+      }
     // Write back speakerId to TimedWords
     for (const auto &seg : segs) {
       for (size_t i = seg.startIdx; i < seg.endIdx; ++i) {
-        words[i].speakerId = seg.cluster;
+        words[i].speakerId = std::max(0, seg.cluster);
       }
     }
-    return (int)clusters.size();
+    return count;
   }
 
 private:

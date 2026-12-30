@@ -92,8 +92,7 @@ inline Theme makeTheme(bool dark) {
 inline bool isSystemDarkTheme() {
   DWORD val = 1;
   DWORD sz = sizeof(val);
-  if (RegGetValueW(HKEY_CURRENT_USER,
-                   L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+  if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
                    L"AppsUseLightTheme", RRF_RT_REG_DWORD, nullptr, &val, &sz) == ERROR_SUCCESS) {
     return val == 0;
   }
@@ -116,7 +115,8 @@ public:
   ID2D1PathGeometry *githubGeo = nullptr;
 
   bool init() {
-    if (FAILED(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, &factory))) return false;
+    if (FAILED(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, &factory)))
+      return false;
     if (FAILED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory),
                                    reinterpret_cast<IUnknown **>(&dwFactory)))) {
       return false;
@@ -125,26 +125,43 @@ public:
     return true;
   }
 
+  std::map<std::tuple<float, int, int, bool, bool>, IDWriteTextFormat *> formats;
   void shutdown() {
+    for (auto &entry : formats)
+      if (entry.second)
+        entry.second->Release();
+    formats.clear();
     discardTarget();
     for (auto &kv : iconGeos) {
-      if (kv.second) kv.second->Release();
+      if (kv.second)
+        kv.second->Release();
     }
     iconGeos.clear();
-    if (githubGeo) { githubGeo->Release(); githubGeo = nullptr; }
-    if (dwFactory) { dwFactory->Release(); dwFactory = nullptr; }
-    if (factory) { factory->Release(); factory = nullptr; }
+    if (githubGeo) {
+      githubGeo->Release();
+      githubGeo = nullptr;
+    }
+    if (dwFactory) {
+      dwFactory->Release();
+      dwFactory = nullptr;
+    }
+    if (factory) {
+      factory->Release();
+      factory = nullptr;
+    }
   }
 
   bool ensureTarget(HWND hwnd, UINT w, UINT h) {
-    if (!factory) return false;
+    if (!factory)
+      return false;
     if (!rt) {
       D2D1_RENDER_TARGET_PROPERTIES props = D2D1::RenderTargetProperties(D2D1_RENDER_TARGET_TYPE_SOFTWARE);
       props.dpiX = 96.f;
       props.dpiY = 96.f;
-      D2D1_HWND_RENDER_TARGET_PROPERTIES hprops =
-          D2D1::HwndRenderTargetProperties(hwnd, D2D1::SizeU(std::max<UINT>(1, w), std::max<UINT>(1, h)));
-      if (FAILED(factory->CreateHwndRenderTarget(props, hprops, &rt))) return false;
+      D2D1_HWND_RENDER_TARGET_PROPERTIES hprops = D2D1::HwndRenderTargetProperties(
+          hwnd, D2D1::SizeU(std::max<UINT>(1, w), std::max<UINT>(1, h)), D2D1_PRESENT_OPTIONS_RETAIN_CONTENTS);
+      if (FAILED(factory->CreateHwndRenderTarget(props, hprops, &rt)))
+        return false;
       rt->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_CLEARTYPE);
       if (FAILED(rt->CreateSolidColorBrush(D2D1::ColorF(0, 0, 0, 1), &brush))) {
         discardTarget();
@@ -155,87 +172,104 @@ public:
   }
 
   void resize(UINT w, UINT h) {
-    if (rt && w > 0 && h > 0) rt->Resize(D2D1::SizeU(w, h));
+    if (rt && w > 0 && h > 0)
+      rt->Resize(D2D1::SizeU(w, h));
   }
 
   void discardTarget() {
-    if (brush) { brush->Release(); brush = nullptr; }
-    if (rt) { rt->Release(); rt = nullptr; }
+    if (brush) {
+      brush->Release();
+      brush = nullptr;
+    }
+    if (rt) {
+      rt->Release();
+      rt = nullptr;
+    }
   }
 
   void fillRR(D2D1_RECT_F rc, float r, D2D1_COLOR_F c) {
-    if (!rt || !brush) return;
+    if (!rt || !brush)
+      return;
     brush->SetColor(c);
     rt->FillRoundedRectangle(D2D1::RoundedRect(rc, r, r), brush);
   }
 
   void drawRR(D2D1_RECT_F rc, float r, D2D1_COLOR_F c, float stroke = 1.f) {
-    if (!rt || !brush) return;
+    if (!rt || !brush)
+      return;
     brush->SetColor(c);
     rt->DrawRoundedRectangle(D2D1::RoundedRect(rc, r, r), brush, stroke);
   }
 
   void fillRect(D2D1_RECT_F rc, D2D1_COLOR_F c) {
-    if (!rt || !brush) return;
+    if (!rt || !brush)
+      return;
     brush->SetColor(c);
     rt->FillRectangle(rc, brush);
   }
 
   void drawLine(float x1, float y1, float x2, float y2, D2D1_COLOR_F c, float w = 1.f) {
-    if (!rt || !brush) return;
+    if (!rt || !brush)
+      return;
     brush->SetColor(c);
     rt->DrawLine(D2D1::Point2F(x1, y1), D2D1::Point2F(x2, y2), brush, w);
   }
 
   void fillCircle(float cx, float cy, float r, D2D1_COLOR_F c) {
-    if (!rt || !brush) return;
+    if (!rt || !brush)
+      return;
     brush->SetColor(c);
     rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), r, r), brush);
   }
 
-  void drawText(const std::wstring &text, D2D1_RECT_F rc, D2D1_COLOR_F color,
-                float size = 12.5f, int weight = 400, int hAlign = 0, bool mono = false,
-                bool ellipsis = true) {
-    if (!rt || !dwFactory || !brush || text.empty()) return;
-    IDWriteTextFormat *fmt = nullptr;
-    const wchar_t *fontName = mono ? L"Cascadia Mono" : L"Microsoft YaHei UI";
-    DWRITE_FONT_WEIGHT w = weight >= 600 ? DWRITE_FONT_WEIGHT_SEMI_BOLD
-                         : (weight >= 500 ? DWRITE_FONT_WEIGHT_MEDIUM : DWRITE_FONT_WEIGHT_NORMAL);
-    if (FAILED(dwFactory->CreateTextFormat(fontName, nullptr, w, DWRITE_FONT_STYLE_NORMAL,
-                                           DWRITE_FONT_STRETCH_NORMAL, size, L"zh-CN", &fmt))) {
+  void drawText(const std::wstring &text, D2D1_RECT_F rc, D2D1_COLOR_F color, float size = 12.5f, int weight = 400,
+                int hAlign = 0, bool mono = false, bool ellipsis = true) {
+    if (!rt || !dwFactory || !brush || text.empty())
       return;
-    }
-    fmt->SetTextAlignment(hAlign == 1 ? DWRITE_TEXT_ALIGNMENT_CENTER
-                        : (hAlign == 2 ? DWRITE_TEXT_ALIGNMENT_TRAILING : DWRITE_TEXT_ALIGNMENT_LEADING));
-    fmt->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-    fmt->SetWordWrapping(ellipsis ? DWRITE_WORD_WRAPPING_NO_WRAP : DWRITE_WORD_WRAPPING_WRAP);
-    if (ellipsis) {
-      IDWriteInlineObject *trim = nullptr;
-      if (SUCCEEDED(dwFactory->CreateEllipsisTrimmingSign(fmt, &trim)) && trim) {
-        DWRITE_TRIMMING tr{DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0};
-        fmt->SetTrimming(&tr, trim);
-        trim->Release();
+    auto &fmt = formats[std::make_tuple(size, weight, hAlign, mono, ellipsis)];
+    if (!fmt) {
+      const wchar_t *fontName = mono ? L"Cascadia Mono" : L"Microsoft YaHei UI";
+      DWRITE_FONT_WEIGHT w = weight >= 600 ? DWRITE_FONT_WEIGHT_SEMI_BOLD
+                                           : (weight >= 500 ? DWRITE_FONT_WEIGHT_MEDIUM : DWRITE_FONT_WEIGHT_NORMAL);
+      if (FAILED(dwFactory->CreateTextFormat(fontName, nullptr, w, DWRITE_FONT_STYLE_NORMAL,
+                                             DWRITE_FONT_STRETCH_NORMAL, size, L"zh-CN", &fmt))) {
+        return;
+      }
+      fmt->SetTextAlignment(hAlign == 1
+                                ? DWRITE_TEXT_ALIGNMENT_CENTER
+                                : (hAlign == 2 ? DWRITE_TEXT_ALIGNMENT_TRAILING : DWRITE_TEXT_ALIGNMENT_LEADING));
+      fmt->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+      fmt->SetWordWrapping(ellipsis ? DWRITE_WORD_WRAPPING_NO_WRAP : DWRITE_WORD_WRAPPING_WRAP);
+      if (ellipsis) {
+        IDWriteInlineObject *trim = nullptr;
+        if (SUCCEEDED(dwFactory->CreateEllipsisTrimmingSign(fmt, &trim)) && trim) {
+          DWRITE_TRIMMING tr{DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0};
+          fmt->SetTrimming(&tr, trim);
+          trim->Release();
+        }
       }
     }
     brush->SetColor(color);
     rt->DrawText(text.c_str(), (UINT32)text.size(), fmt, rc, brush, D2D1_DRAW_TEXT_OPTIONS_CLIP);
-    fmt->Release();
   }
 
   float measureTextWidth(const std::wstring &text, float size = 12.f, int weight = 400, bool mono = false) {
-    if (!dwFactory || text.empty()) return 0.f;
+    if (!dwFactory || text.empty())
+      return 0.f;
     IDWriteTextFormat *fmt = nullptr;
     const wchar_t *fontName = mono ? L"Cascadia Mono" : L"Microsoft YaHei UI";
     DWRITE_FONT_WEIGHT w = weight >= 600 ? DWRITE_FONT_WEIGHT_SEMI_BOLD
-                         : (weight >= 500 ? DWRITE_FONT_WEIGHT_MEDIUM : DWRITE_FONT_WEIGHT_NORMAL);
-    if (FAILED(dwFactory->CreateTextFormat(fontName, nullptr, w, DWRITE_FONT_STYLE_NORMAL,
-                                           DWRITE_FONT_STRETCH_NORMAL, size, L"zh-CN", &fmt)) || !fmt) {
+                                         : (weight >= 500 ? DWRITE_FONT_WEIGHT_MEDIUM : DWRITE_FONT_WEIGHT_NORMAL);
+    if (FAILED(dwFactory->CreateTextFormat(fontName, nullptr, w, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
+                                           size, L"zh-CN", &fmt)) ||
+        !fmt) {
       return 0.f;
     }
     fmt->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
     IDWriteTextLayout *layout = nullptr;
     float width = 0.f;
-    if (SUCCEEDED(dwFactory->CreateTextLayout(text.c_str(), (UINT32)text.size(), fmt, 2000.f, 100.f, &layout)) && layout) {
+    if (SUCCEEDED(dwFactory->CreateTextLayout(text.c_str(), (UINT32)text.size(), fmt, 2000.f, 100.f, &layout)) &&
+        layout) {
       DWRITE_TEXT_METRICS m{};
       layout->GetMetrics(&m);
       width = m.widthIncludingTrailingWhitespace;
@@ -245,26 +279,27 @@ public:
     return width;
   }
 
-  void drawCenteredIconLabel(D2D1_RECT_F rc, const std::string &iconName, float iconSize,
-                             const std::wstring &label, float fontSize, int weight,
-                             D2D1_COLOR_F color, float gap = 5.5f) {
+  void drawCenteredIconLabel(D2D1_RECT_F rc, const std::string &iconName, float iconSize, const std::wstring &label,
+                             float fontSize, int weight, D2D1_COLOR_F color, float gap = 5.5f) {
     float textW = measureTextWidth(label, fontSize, weight, false);
     float totalW = iconSize + gap + textW;
     float startX = (rc.left + rc.right - totalW) * 0.5f;
     float cy = (rc.top + rc.bottom) * 0.5f;
     drawIcon(iconName, startX + iconSize * 0.5f, cy, iconSize, color);
-    drawText(label, D2D1::RectF(startX + iconSize + gap, rc.top, startX + totalW + 2.f, rc.bottom),
-             color, fontSize, weight, 0, false, false);
+    drawText(label, D2D1::RectF(startX + iconSize + gap, rc.top, startX + totalW + 2.f, rc.bottom), color, fontSize,
+             weight, 0, false, false);
   }
 
   void buildFluentIcons() {
-    if (!factory) return;
+    if (!factory)
+      return;
     auto P = [](short x, short y) {
       return D2D1::Point2F((float)x / (256.f * 24.f) - 0.5f, (float)y / (256.f * 24.f) - 0.5f);
     };
     for (int i = 0; i < icons::kCount; ++i) {
       ID2D1PathGeometry *geo = nullptr;
-      if (FAILED(factory->CreatePathGeometry(&geo)) || !geo) continue;
+      if (FAILED(factory->CreatePathGeometry(&geo)) || !geo)
+        continue;
       ID2D1GeometrySink *sink = nullptr;
       if (SUCCEEDED(geo->Open(&sink)) && sink) {
         const short *p = icons::kAll[i].data;
@@ -276,7 +311,8 @@ public:
           } else if (op == -2) {
             sink->SetFillMode(D2D1_FILL_MODE_WINDING);
           } else if (op == 1) {
-            if (openFig) sink->EndFigure(D2D1_FIGURE_END_OPEN);
+            if (openFig)
+              sink->EndFigure(D2D1_FIGURE_END_OPEN);
             short x = *p++, y = *p++;
             sink->BeginFigure(P(x, y), D2D1_FIGURE_BEGIN_FILLED);
             openFig = true;
@@ -293,7 +329,8 @@ public:
             }
           }
         }
-        if (openFig) sink->EndFigure(D2D1_FIGURE_END_CLOSED);
+        if (openFig)
+          sink->EndFigure(D2D1_FIGURE_END_CLOSED);
         sink->Close();
         sink->Release();
       }
@@ -302,28 +339,28 @@ public:
   }
 
   void drawIcon(const std::string &name, float cx, float cy, float size, D2D1_COLOR_F color) {
-    if (!rt || !brush) return;
+    if (!rt || !brush)
+      return;
     auto it = iconGeos.find(name);
-    if (it == iconGeos.end() || !it->second) return;
+    if (it == iconGeos.end() || !it->second)
+      return;
     brush->SetColor(color);
     D2D1_MATRIX_3X2_F old{};
     rt->GetTransform(&old);
-    rt->SetTransform(D2D1::Matrix3x2F::Scale(size, size) *
-                     D2D1::Matrix3x2F::Translation(cx, cy) * old);
+    rt->SetTransform(D2D1::Matrix3x2F::Scale(size, size) * D2D1::Matrix3x2F::Translation(cx, cy) * old);
     rt->FillGeometry(it->second, brush);
     rt->SetTransform(old);
   }
 
   // Official 24x24 GitHub Octocat vector path (matching SnapKit & GestureDuo)
   void drawGitHub(float cx, float cy, float size, D2D1_COLOR_F color) {
-    if (!rt || !brush || !factory) return;
+    if (!rt || !brush || !factory)
+      return;
     if (!githubGeo) {
       if (SUCCEEDED(factory->CreatePathGeometry(&githubGeo))) {
         ID2D1GeometrySink *sink = nullptr;
         if (SUCCEEDED(githubGeo->Open(&sink))) {
-          auto P = [](float px, float py) {
-            return D2D1::Point2F(px / 24.f - 0.5f, py / 24.f - 0.5f);
-          };
+          auto P = [](float px, float py) { return D2D1::Point2F(px / 24.f - 0.5f, py / 24.f - 0.5f); };
           auto C = [&](float x1, float y1, float x2, float y2, float x3, float y3) {
             sink->AddBezier(D2D1::BezierSegment(P(x1, y1), P(x2, y2), P(x3, y3)));
           };
@@ -360,12 +397,12 @@ public:
         }
       }
     }
-    if (!githubGeo) return;
+    if (!githubGeo)
+      return;
     brush->SetColor(color);
     D2D1_MATRIX_3X2_F old{};
     rt->GetTransform(&old);
-    rt->SetTransform(D2D1::Matrix3x2F::Scale(size, size) *
-                     D2D1::Matrix3x2F::Translation(cx, cy) * old);
+    rt->SetTransform(D2D1::Matrix3x2F::Scale(size, size) * D2D1::Matrix3x2F::Translation(cx, cy) * old);
     rt->FillGeometry(githubGeo, brush);
     rt->SetTransform(old);
   }
