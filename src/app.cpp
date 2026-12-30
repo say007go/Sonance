@@ -775,18 +775,15 @@ struct App {
 
       if (state == AppState::Paused) {
         d2d.fillRR(pauseRc, 6.f, isHover("btn_pause") ? theme.accentHover : theme.accent);
-        d2d.drawIcon("play", pauseRc.left + 21.f, (pauseRc.top + pauseRc.bottom) * 0.5f, 14.f, theme.accentText);
-        d2d.drawText(L"继续", D2D1::RectF(pauseRc.left + 31.f, pauseRc.top, pauseRc.right - 8.f, pauseRc.bottom), theme.accentText, 12.5f, 600, 0);
+        d2d.drawCenteredIconLabel(pauseRc, "play", 14.f, L"继续", 12.5f, 600, theme.accentText);
       } else {
         d2d.fillRR(pauseRc, 6.f, isHover("btn_pause") ? theme.surfaceCardHover : theme.surfaceCard);
         d2d.drawRR(pauseRc, 6.f, theme.strokeStrong, 1.f);
-        d2d.drawIcon("pause", pauseRc.left + 21.f, (pauseRc.top + pauseRc.bottom) * 0.5f, 14.f, theme.textPrimary);
-        d2d.drawText(L"暂停", D2D1::RectF(pauseRc.left + 31.f, pauseRc.top, pauseRc.right - 8.f, pauseRc.bottom), theme.textPrimary, 12.5f, 500, 0);
+        d2d.drawCenteredIconLabel(pauseRc, "pause", 14.f, L"暂停", 12.5f, 500, theme.textPrimary);
       }
 
       d2d.fillRR(stopRc, 6.f, isHover("btn_record") ? theme.dangerHover : theme.danger);
-      d2d.drawIcon("stop", stopRc.left + 21.f, (stopRc.top + stopRc.bottom) * 0.5f, 14.f, theme.dangerText);
-      d2d.drawText(L"停止", D2D1::RectF(stopRc.left + 31.f, stopRc.top, stopRc.right - 8.f, stopRc.bottom), theme.dangerText, 12.5f, 600, 0);
+      d2d.drawCenteredIconLabel(stopRc, "stop", 14.f, L"停止", 12.5f, 600, theme.dangerText);
     } else {
       bool recEnabled = scanned.hasRunnableAsr() && state != AppState::Refining && state != AppState::Importing;
       addHit(recRc, "btn_record", recEnabled);
@@ -1004,29 +1001,25 @@ struct App {
     d2d.fillRect(D2D1::RectF(0.f, footerY, W, H), theme.surfaceBase);
     d2d.drawLine(0.f, footerY, W, footerY, theme.strokeSubtle, 1.f);
 
-    D2D1_RECT_F impRc = D2D1::RectF(pad, footerY + 8.f, pad + 90.f, footerY + 36.f);
+    D2D1_RECT_F impRc = D2D1::RectF(pad, footerY + 8.f, pad + 92.f, footerY + 36.f);
     bool impEnabled = scanned.hasRunnableAsr() && !isLiveSession &&
                       state != AppState::Refining && state != AppState::Importing;
     addHit(impRc, "btn_import", impEnabled);
     d2d.fillRR(impRc, 5.f, isHover("btn_import") && impEnabled ? theme.surfaceCardHover : theme.surfaceCard);
     d2d.drawRR(impRc, 5.f, theme.strokeSubtle, 1.f);
-    d2d.drawIcon("arrow_upload", impRc.left + 16.f, (impRc.top + impRc.bottom) * 0.5f, 14.f,
-                 impEnabled ? theme.textPrimary : theme.textDisabled);
-    d2d.drawText(L"导入音频", D2D1::RectF(impRc.left + 26.f, impRc.top, impRc.right - 6.f, impRc.bottom),
-                 impEnabled ? theme.textPrimary : theme.textDisabled, 11.5f, 400, 1);
+    d2d.drawCenteredIconLabel(impRc, "arrow_upload", 14.f, L"导入音频", 11.5f, 400,
+                              impEnabled ? theme.textPrimary : theme.textDisabled, 5.f);
 
     D2D1_RECT_F saveRc = D2D1::RectF(W - pad - 88.f, footerY + 8.f, W - pad, footerY + 36.f);
-    D2D1_RECT_F copyRc = D2D1::RectF(saveRc.left - 8.f - 86.f, footerY + 8.f, saveRc.left - 8.f, footerY + 36.f);
+    D2D1_RECT_F copyRc = D2D1::RectF(saveRc.left - 8.f - 88.f, footerY + 8.f, saveRc.left - 8.f, footerY + 36.f);
     addHit(copyRc, "btn_copy");
     addHit(saveRc, "btn_save");
     d2d.fillRR(copyRc, 5.f, isHover("btn_copy") ? theme.surfaceCardHover : theme.surfaceCard);
     d2d.drawRR(copyRc, 5.f, theme.strokeSubtle, 1.f);
-    d2d.drawIcon("copy", copyRc.left + 15.f, (copyRc.top + copyRc.bottom) * 0.5f, 13.5f, theme.textPrimary);
-    d2d.drawText(L"复制全文", D2D1::RectF(copyRc.left + 24.f, copyRc.top, copyRc.right - 6.f, copyRc.bottom), theme.textPrimary, 11.5f, 400, 1);
+    d2d.drawCenteredIconLabel(copyRc, "copy", 13.5f, L"复制全文", 11.5f, 400, theme.textPrimary, 5.f);
 
     d2d.fillRR(saveRc, 5.f, isHover("btn_save") ? theme.accentHover : theme.accent);
-    d2d.drawIcon("save", saveRc.left + 15.f, (saveRc.top + saveRc.bottom) * 0.5f, 13.5f, theme.accentText);
-    d2d.drawText(L"保存 .md", D2D1::RectF(saveRc.left + 24.f, saveRc.top, saveRc.right - 6.f, saveRc.bottom), theme.accentText, 11.5f, 500, 1);
+    d2d.drawCenteredIconLabel(saveRc, "save", 13.5f, L"保存 .md", 11.5f, 500, theme.accentText, 5.f);
 
     std::wstring footStatus = scanned.hasRunnableAsr() ? L"离线就绪" : L"等待导入模型";
     if (state == AppState::Recording) {
@@ -1192,7 +1185,7 @@ struct App {
       }
       sy += vpCardH + 10.f;
 
-      // Refresh + Open models folder buttons (with Fluent vector icons)
+      // Refresh + Open models folder buttons (pixel-accurate centered icon + label)
       float bw2 = (cw - 8.f) * 0.5f;
       D2D1_RECT_F refRc = D2D1::RectF(sx, sy, sx + bw2, sy + 32.f);
       D2D1_RECT_F opnRc = D2D1::RectF(sx + bw2 + 8.f, sy, sx + cw, sy + 32.f);
@@ -1200,15 +1193,11 @@ struct App {
       addHit(opnRc, "btn_open_models");
       d2d.fillRR(refRc, 5.f, (!isModelLocked && isHover("btn_refresh_models")) ? theme.surfaceCardHover : theme.surfaceCard);
       d2d.drawRR(refRc, 5.f, theme.strokeSubtle, 1.f);
-      d2d.drawIcon("arrow_sync", refRc.left + 26.f, (refRc.top + refRc.bottom) * 0.5f, 14.f,
-                   isModelLocked ? theme.textDisabled : theme.textPrimary);
-      d2d.drawText(L"刷新列表", D2D1::RectF(refRc.left + 38.f, refRc.top, refRc.right - 8.f, refRc.bottom),
-                   isModelLocked ? theme.textDisabled : theme.textPrimary, 12.f, 400, 0);
+      d2d.drawCenteredIconLabel(refRc, "arrow_sync", 14.f, L"刷新列表", 12.f, 400,
+                                isModelLocked ? theme.textDisabled : theme.textPrimary, 6.f);
       d2d.fillRR(opnRc, 5.f, isHover("btn_open_models") ? theme.surfaceCardHover : theme.surfaceCard);
       d2d.drawRR(opnRc, 5.f, theme.strokeSubtle, 1.f);
-      d2d.drawIcon("folder", opnRc.left + 26.f, (opnRc.top + opnRc.bottom) * 0.5f, 14.f, theme.textPrimary);
-      d2d.drawText(L"打开目录", D2D1::RectF(opnRc.left + 38.f, opnRc.top, opnRc.right - 8.f, opnRc.bottom),
-                   theme.textPrimary, 12.f, 400, 0);
+      d2d.drawCenteredIconLabel(opnRc, "folder", 14.f, L"打开目录", 12.f, 400, theme.textPrimary, 6.f);
 
       // 5) GestureDuo / SnapKit unified 40px Developer Card at bottom of drawer
       float devY = H - 72.f;

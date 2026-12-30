@@ -222,6 +222,41 @@ public:
     fmt->Release();
   }
 
+  float measureTextWidth(const std::wstring &text, float size = 12.f, int weight = 400, bool mono = false) {
+    if (!dwFactory || text.empty()) return 0.f;
+    IDWriteTextFormat *fmt = nullptr;
+    const wchar_t *fontName = mono ? L"Cascadia Mono" : L"Microsoft YaHei UI";
+    DWRITE_FONT_WEIGHT w = weight >= 600 ? DWRITE_FONT_WEIGHT_SEMI_BOLD
+                         : (weight >= 500 ? DWRITE_FONT_WEIGHT_MEDIUM : DWRITE_FONT_WEIGHT_NORMAL);
+    if (FAILED(dwFactory->CreateTextFormat(fontName, nullptr, w, DWRITE_FONT_STYLE_NORMAL,
+                                           DWRITE_FONT_STRETCH_NORMAL, size, L"zh-CN", &fmt)) || !fmt) {
+      return 0.f;
+    }
+    fmt->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+    IDWriteTextLayout *layout = nullptr;
+    float width = 0.f;
+    if (SUCCEEDED(dwFactory->CreateTextLayout(text.c_str(), (UINT32)text.size(), fmt, 2000.f, 100.f, &layout)) && layout) {
+      DWRITE_TEXT_METRICS m{};
+      layout->GetMetrics(&m);
+      width = m.widthIncludingTrailingWhitespace;
+      layout->Release();
+    }
+    fmt->Release();
+    return width;
+  }
+
+  void drawCenteredIconLabel(D2D1_RECT_F rc, const std::string &iconName, float iconSize,
+                             const std::wstring &label, float fontSize, int weight,
+                             D2D1_COLOR_F color, float gap = 5.5f) {
+    float textW = measureTextWidth(label, fontSize, weight, false);
+    float totalW = iconSize + gap + textW;
+    float startX = (rc.left + rc.right - totalW) * 0.5f;
+    float cy = (rc.top + rc.bottom) * 0.5f;
+    drawIcon(iconName, startX + iconSize * 0.5f, cy, iconSize, color);
+    drawText(label, D2D1::RectF(startX + iconSize + gap, rc.top, startX + totalW + 2.f, rc.bottom),
+             color, fontSize, weight, 0, false, false);
+  }
+
   void buildFluentIcons() {
     if (!factory) return;
     auto P = [](short x, short y) {
