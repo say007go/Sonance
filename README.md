@@ -84,6 +84,7 @@ pwsh -File ./build.ps1 -Test -Smoke -Package
 ## 开源许可与致谢
 
 - 本项目采用 [MIT License](LICENSE) 开源。
+- 内置界面矢量图标：[Microsoft Fluent UI System Icons](https://github.com/microsoft/fluentui-system-icons)（MIT License）
 - 语音识别引擎与模型：[dkaraush/tinyasr](https://github.com/dkaraush/tinyasr)（Apache License 2.0）
 - 语音活动检测：[Silero VAD](https://github.com/snakers4/silero-vad)（MIT License）
 - 可选声纹识别模型：[3D-Speaker CAM++](https://github.com/modelscope/3D-Speaker) / [k2-fsa/sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx)（Apache License 2.0）

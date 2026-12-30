@@ -775,15 +775,18 @@ struct App {
 
       if (state == AppState::Paused) {
         d2d.fillRR(pauseRc, 6.f, isHover("btn_pause") ? theme.accentHover : theme.accent);
-        d2d.drawText(L"▶ 继续", pauseRc, theme.accentText, 12.5f, 600, 1);
+        d2d.drawIcon("play", pauseRc.left + 21.f, (pauseRc.top + pauseRc.bottom) * 0.5f, 14.f, theme.accentText);
+        d2d.drawText(L"继续", D2D1::RectF(pauseRc.left + 31.f, pauseRc.top, pauseRc.right - 8.f, pauseRc.bottom), theme.accentText, 12.5f, 600, 0);
       } else {
         d2d.fillRR(pauseRc, 6.f, isHover("btn_pause") ? theme.surfaceCardHover : theme.surfaceCard);
         d2d.drawRR(pauseRc, 6.f, theme.strokeStrong, 1.f);
-        d2d.drawText(L"⏸ 暂停", pauseRc, theme.textPrimary, 12.5f, 500, 1);
+        d2d.drawIcon("pause", pauseRc.left + 21.f, (pauseRc.top + pauseRc.bottom) * 0.5f, 14.f, theme.textPrimary);
+        d2d.drawText(L"暂停", D2D1::RectF(pauseRc.left + 31.f, pauseRc.top, pauseRc.right - 8.f, pauseRc.bottom), theme.textPrimary, 12.5f, 500, 0);
       }
 
       d2d.fillRR(stopRc, 6.f, isHover("btn_record") ? theme.dangerHover : theme.danger);
-      d2d.drawText(L"■ 停止", stopRc, theme.dangerText, 12.5f, 600, 1);
+      d2d.drawIcon("stop", stopRc.left + 21.f, (stopRc.top + stopRc.bottom) * 0.5f, 14.f, theme.dangerText);
+      d2d.drawText(L"停止", D2D1::RectF(stopRc.left + 31.f, stopRc.top, stopRc.right - 8.f, stopRc.bottom), theme.dangerText, 12.5f, 600, 0);
     } else {
       bool recEnabled = scanned.hasRunnableAsr() && state != AppState::Refining && state != AppState::Importing;
       addHit(recRc, "btn_record", recEnabled);
@@ -799,12 +802,12 @@ struct App {
                    D2D1::ColorF(recFg.r, recFg.g, recFg.b, 0.78f), 10.5f, 400, 2);
     }
 
-    // Settings gear button (far right of row 1)
+    // Settings gear button (official Fluent settings vector icon)
     D2D1_RECT_F gearRc = D2D1::RectF(W - pad - gearW, y, W - pad, y + 40.f);
     addHit(gearRc, "btn_settings");
     d2d.fillRR(gearRc, 6.f, isHover("btn_settings") ? theme.surfaceCardHover : theme.surfaceCard);
     d2d.drawRR(gearRc, 6.f, theme.strokeSubtle, 1.f);
-    d2d.drawGear((gearRc.left + gearRc.right) * 0.5f, (gearRc.top + gearRc.bottom) * 0.5f, 8.f,
+    d2d.drawIcon("settings", (gearRc.left + gearRc.right) * 0.5f, (gearRc.top + gearRc.bottom) * 0.5f, 17.f,
                  isHover("btn_settings") ? theme.accent : theme.textSecondary);
 
     // Timer + 16-bar Level Meter Card (middle)
@@ -1001,27 +1004,29 @@ struct App {
     d2d.fillRect(D2D1::RectF(0.f, footerY, W, H), theme.surfaceBase);
     d2d.drawLine(0.f, footerY, W, footerY, theme.strokeSubtle, 1.f);
 
-    D2D1_RECT_F impRc = D2D1::RectF(pad, footerY + 8.f, pad + 88.f, footerY + 36.f);
+    D2D1_RECT_F impRc = D2D1::RectF(pad, footerY + 8.f, pad + 90.f, footerY + 36.f);
     bool impEnabled = scanned.hasRunnableAsr() && !isLiveSession &&
                       state != AppState::Refining && state != AppState::Importing;
     addHit(impRc, "btn_import", impEnabled);
     d2d.fillRR(impRc, 5.f, isHover("btn_import") && impEnabled ? theme.surfaceCardHover : theme.surfaceCard);
     d2d.drawRR(impRc, 5.f, theme.strokeSubtle, 1.f);
-    d2d.drawImportIcon(impRc.left + 16.f, (impRc.top + impRc.bottom) * 0.5f, 12.f,
-                       impEnabled ? theme.textPrimary : theme.textDisabled);
+    d2d.drawIcon("arrow_upload", impRc.left + 16.f, (impRc.top + impRc.bottom) * 0.5f, 14.f,
+                 impEnabled ? theme.textPrimary : theme.textDisabled);
     d2d.drawText(L"导入音频", D2D1::RectF(impRc.left + 26.f, impRc.top, impRc.right - 6.f, impRc.bottom),
                  impEnabled ? theme.textPrimary : theme.textDisabled, 11.5f, 400, 1);
 
-    D2D1_RECT_F saveRc = D2D1::RectF(W - pad - 78.f, footerY + 8.f, W - pad, footerY + 36.f);
-    D2D1_RECT_F copyRc = D2D1::RectF(saveRc.left - 8.f - 76.f, footerY + 8.f, saveRc.left - 8.f, footerY + 36.f);
+    D2D1_RECT_F saveRc = D2D1::RectF(W - pad - 88.f, footerY + 8.f, W - pad, footerY + 36.f);
+    D2D1_RECT_F copyRc = D2D1::RectF(saveRc.left - 8.f - 86.f, footerY + 8.f, saveRc.left - 8.f, footerY + 36.f);
     addHit(copyRc, "btn_copy");
     addHit(saveRc, "btn_save");
     d2d.fillRR(copyRc, 5.f, isHover("btn_copy") ? theme.surfaceCardHover : theme.surfaceCard);
     d2d.drawRR(copyRc, 5.f, theme.strokeSubtle, 1.f);
-    d2d.drawText(L"复制全文", copyRc, theme.textPrimary, 11.5f, 400, 1);
+    d2d.drawIcon("copy", copyRc.left + 15.f, (copyRc.top + copyRc.bottom) * 0.5f, 13.5f, theme.textPrimary);
+    d2d.drawText(L"复制全文", D2D1::RectF(copyRc.left + 24.f, copyRc.top, copyRc.right - 6.f, copyRc.bottom), theme.textPrimary, 11.5f, 400, 1);
 
     d2d.fillRR(saveRc, 5.f, isHover("btn_save") ? theme.accentHover : theme.accent);
-    d2d.drawText(L"保存 .md", saveRc, theme.accentText, 11.5f, 500, 1);
+    d2d.drawIcon("save", saveRc.left + 15.f, (saveRc.top + saveRc.bottom) * 0.5f, 13.5f, theme.accentText);
+    d2d.drawText(L"保存 .md", D2D1::RectF(saveRc.left + 24.f, saveRc.top, saveRc.right - 6.f, saveRc.bottom), theme.accentText, 11.5f, 500, 1);
 
     std::wstring footStatus = scanned.hasRunnableAsr() ? L"离线就绪" : L"等待导入模型";
     if (state == AppState::Recording) {
@@ -1050,7 +1055,7 @@ struct App {
       D2D1_RECT_F closeRc = D2D1::RectF(W - 44.f, sy, W - 16.f, sy + 28.f);
       addHit(closeRc, "btn_close_settings");
       if (isHover("btn_close_settings")) d2d.fillRR(closeRc, 5.f, theme.surfaceCardHover);
-      d2d.drawText(L"✕", closeRc, theme.textSecondary, 13.f, 400, 1);
+      d2d.drawIcon("dismiss", (closeRc.left + closeRc.right) * 0.5f, (closeRc.top + closeRc.bottom) * 0.5f, 14.f, theme.textSecondary);
       sy += 34.f;
       d2d.drawLine(sx, sy, sx + cw, sy, theme.strokeSubtle, 1.f);
       sy += 12.f;
@@ -1187,7 +1192,7 @@ struct App {
       }
       sy += vpCardH + 10.f;
 
-      // Refresh + Open models folder buttons
+      // Refresh + Open models folder buttons (with Fluent vector icons)
       float bw2 = (cw - 8.f) * 0.5f;
       D2D1_RECT_F refRc = D2D1::RectF(sx, sy, sx + bw2, sy + 32.f);
       D2D1_RECT_F opnRc = D2D1::RectF(sx + bw2 + 8.f, sy, sx + cw, sy + 32.f);
@@ -1195,10 +1200,15 @@ struct App {
       addHit(opnRc, "btn_open_models");
       d2d.fillRR(refRc, 5.f, (!isModelLocked && isHover("btn_refresh_models")) ? theme.surfaceCardHover : theme.surfaceCard);
       d2d.drawRR(refRc, 5.f, theme.strokeSubtle, 1.f);
-      d2d.drawText(L"刷新列表", refRc, isModelLocked ? theme.textDisabled : theme.textPrimary, 12.f, 400, 1);
+      d2d.drawIcon("arrow_sync", refRc.left + 26.f, (refRc.top + refRc.bottom) * 0.5f, 14.f,
+                   isModelLocked ? theme.textDisabled : theme.textPrimary);
+      d2d.drawText(L"刷新列表", D2D1::RectF(refRc.left + 38.f, refRc.top, refRc.right - 8.f, refRc.bottom),
+                   isModelLocked ? theme.textDisabled : theme.textPrimary, 12.f, 400, 0);
       d2d.fillRR(opnRc, 5.f, isHover("btn_open_models") ? theme.surfaceCardHover : theme.surfaceCard);
       d2d.drawRR(opnRc, 5.f, theme.strokeSubtle, 1.f);
-      d2d.drawText(L"打开目录", opnRc, theme.textPrimary, 12.f, 400, 1);
+      d2d.drawIcon("folder", opnRc.left + 26.f, (opnRc.top + opnRc.bottom) * 0.5f, 14.f, theme.textPrimary);
+      d2d.drawText(L"打开目录", D2D1::RectF(opnRc.left + 38.f, opnRc.top, opnRc.right - 8.f, opnRc.bottom),
+                   theme.textPrimary, 12.f, 400, 0);
 
       // 5) GestureDuo / SnapKit unified 40px Developer Card at bottom of drawer
       float devY = H - 72.f;
@@ -1666,8 +1676,10 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR cmdLine, int nCmdShow) {
   wc.style = CS_HREDRAW | CS_VREDRAW;
   wc.lpfnWndProc = WndProc;
   wc.hInstance = hInst;
-  wc.hIcon = app.appIcon;
-  wc.hIconSm = (HICON)LoadImageW(hInst, MAKEINTRESOURCEW(101), IMAGE_ICON, 20, 20, LR_DEFAULTCOLOR);
+  int smIconPx = GetSystemMetrics(SM_CXSMICON);
+  if (smIconPx < 20) smIconPx = 20;
+  wc.hIcon = (HICON)LoadImageW(hInst, MAKEINTRESOURCEW(101), IMAGE_ICON, 48, 48, LR_DEFAULTCOLOR);
+  wc.hIconSm = (HICON)LoadImageW(hInst, MAKEINTRESOURCEW(101), IMAGE_ICON, smIconPx, smIconPx, LR_DEFAULTCOLOR);
   wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
   wc.lpszClassName = L"SonanceMainWindow";
   RegisterClassExW(&wc);
