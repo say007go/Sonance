@@ -146,10 +146,10 @@ inline const FilterBank80 &sharedFilterBank() {
 
 // ── Dynamic ONNX Runtime Voiceprint Engine (zero static ORT dependency) ─────
 struct SpeakerStats {
-  size_t total = 0, extracted = 0, labeled = 0, errors = 0, speakers = 0;
+  size_t total = 0, extracted = 0, labeled = 0, skippedShort = 0, errors = 0, speakers = 0;
   double seconds = 0, covered = 0;
   int percent() const { return seconds > 0 ? int(100 * std::min(1., covered / seconds) + 0.00001) : 0; }
-  bool complete() const { return total && !errors && labeled == total; }
+  bool complete() const { return total && !errors && (labeled + skippedShort) == total; }
 };
 class VoiceprintEngine {
 public:
@@ -197,8 +197,10 @@ public:
       unload();
       return false;
     }
-    (void)api_->SetIntraOpNumThreads(opts_, 4);
-    (void)api_->SetSessionGraphOptimizationLevel(opts_, ORT_ENABLE_EXTENDED);
+    if (auto *st = api_->SetIntraOpNumThreads(opts_, 4))
+      api_->ReleaseStatus(st);
+    if (auto *st = api_->SetSessionGraphOptimizationLevel(opts_, ORT_ENABLE_EXTENDED))
+      api_->ReleaseStatus(st);
 
     if (!check(api_->CreateSession(env_, modelPath.c_str(), opts_, &session_))) {
       unload();
@@ -407,9 +409,12 @@ public:
         return 0;
       size_t begin = size_t(std::max(0., std::floor(seg.t0 * 16000)));
       size_t end = size_t(std::max(0., std::ceil(seg.t1 * 16000)));
-      if (end <= begin || end - begin < 6400)
+      if (end <= begin || end - begin < 6400) {
+        ++stats.skippedShort;
         continue;
-      if (!read(begin, end, pcm) || !extractEmbedding(pcm.data(), pcm.size(), emb)) {
+      }
+      size_t readEnd = std::min(end, begin + 16000 * 12);
+      if (!read(begin, readEnd, pcm) || !extractEmbedding(pcm.data(), pcm.size(), emb)) {
         ++stats.errors;
         continue;
       }
@@ -429,8 +434,12 @@ public:
         }
       }
       if (id == clusters.size()) {
-        if (end - begin < 12800 || clusters.size() >= 64)
+        if (end - begin < 12800) {
+          ++stats.skippedShort;
           continue; // brief interjections cannot seed a new identity
+        }
+        if (clusters.size() >= 64)
+          continue;
         clusters.push_back({std::vector<double>(emb.size()), 0});
       }
       auto &c = clusters[id];

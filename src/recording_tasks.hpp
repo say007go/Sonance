@@ -27,6 +27,10 @@ inline void App::startRecording() {
     if (ok && abortPrepare) {
       capture.stop();
       wavWriter.close();
+      for (const auto &p : wavWriter.parts())
+        DeleteFileW(p.c_str());
+      if (!preparingStem.empty())
+        DeleteFileW((preparingStem + L".wav.sonance.parts").c_str());
       engine.endSession();
       ok = false;
     }
@@ -65,6 +69,7 @@ inline bool App::beginCapture(std::string &err) {
   framesWritten = 0;
   resetStream = false;
   missedLive = false;
+  liveFailed = false;
 
   // Start WASAPI capture
   bool ok = capture.start(
@@ -90,6 +95,8 @@ inline bool App::beginCapture(std::string &err) {
 }
 
 inline void App::enqueueFrame(const float *pcm) {
+  if (liveFailed)
+    return;
   {
     std::lock_guard<std::mutex> lock(pcmMtx);
     if (pcmQueue.size() >= 1500) {
@@ -249,6 +256,14 @@ inline void App::asrStreamLoop() {
       }
       std::string error;
       if (!engine.startSession(cfg.lang, error)) {
+        liveFailed = true;
+        missedLive = true;
+        liveOverrun = false;
+        {
+          std::lock_guard<std::mutex> lk(pcmMtx);
+          while (!pcmQueue.empty())
+            pcmQueue.pop();
+        }
         postError(L"实时恢复失败，完整录音仍在保存");
         return;
       }

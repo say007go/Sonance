@@ -380,7 +380,7 @@ inline void App::paint() {
   D2D1_RECT_F saveRc = D2D1::RectF(W - pad - 88.f, footerY + 8.f, W - pad, footerY + 36.f);
   D2D1_RECT_F copyRc = D2D1::RectF(saveRc.left - 8.f - 88.f, footerY + 8.f, saveRc.left - 8.f, footerY + 36.f);
   addHit(copyRc, "btn_copy");
-  bool allowSave = state != AppState::Importing && !preparing;
+  bool allowSave = (state == AppState::Idle || state == AppState::Done) && !preparing;
   addHit(saveRc, "btn_save", allowSave);
   d2d.fillRR(copyRc, 5.f, isHover("btn_copy") ? theme.surfaceCardHover : theme.surfaceCard);
   d2d.drawRR(copyRc, 5.f, theme.strokeSubtle, 1.f);

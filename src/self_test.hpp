@@ -64,7 +64,7 @@ int runSelfTests(const std::wstring &exeDir, const std::wstring &testModelsDir) 
         fail(__LINE__);
       FILE *append = _wfopen(tmpWav.c_str(), L"ab");
       if (append) {
-        fwrite("00", 1, 2, append);
+        fwrite("000", 1, 3, append); // simulate power-loss odd byte tail
         fclose(append);
       }
       if (!recoverRecording(tmpWav))
@@ -73,7 +73,7 @@ int runSelfTests(const std::wstring &exeDir, const std::wstring &testModelsDir) 
       uint32_t size = 0;
       if (header.size() >= 44)
         memcpy(&size, header.data() + 40, 4);
-      if (size != 32002)
+      if (size != 32002 || header.size() != 44 + 32002)
         fail(__LINE__);
       auto mdTest = tmpWav + L".md";
       if (!writeTextFileAtomicW(mdTest, "first", false) || writeTextFileAtomicW(mdTest, "second", false) ||
@@ -114,9 +114,35 @@ int runSelfTests(const std::wstring &exeDir, const std::wstring &testModelsDir) 
     }
     if (recordingParts(tmpWav) != parts.parts())
       fail(__LINE__);
+    {
+      // Verify CRLF line endings in .sonance.parts
+      std::string crlf;
+      for (size_t i = 1; i < parts.parts().size(); ++i)
+        crlf += wideToUtf8(parts.parts()[i].substr(parts.parts()[i].find_last_of(L"\\/") + 1)) + "\r\n";
+      if (!writeTextFileAtomicW(tmpWav + L".sonance.parts", crlf) || recordingParts(tmpWav) != parts.parts())
+        fail(__LINE__);
+    }
     DeleteFileW((tmpWav + L".sonance.parts").c_str());
     for (auto &path : parts.parts())
       DeleteFileW(path.c_str());
+  }
+  {
+    // Verify SpeakerWindow tolerates slight EOF overrun when >= 0.4s audio is available
+    SpeakerWindow sw;
+    std::vector<float> out;
+    bool sent = false;
+    std::atomic<bool> cancel{false};
+    auto feed = [&](std::vector<float> &chunk) -> size_t {
+      if (sent)
+        return 0;
+      sent = true;
+      chunk.assign(10000, 0.25f);
+      return chunk.size();
+    };
+    if (!sw.get(0, 10080, out, feed, cancel) || out.size() != 10000)
+      fail(__LINE__);
+    if (sw.get(5000, 12000, out, feed, cancel)) // only 5000 < 6400 samples left
+      fail(__LINE__);
   }
   std::deque<float> q;
   placePacket(q, 0, 44800, std::vector<float>(3200, 1.f));

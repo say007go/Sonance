@@ -163,11 +163,18 @@ inline std::vector<std::wstring> recordingParts(const std::wstring &first) {
   auto contents = readTextFileW(first + L".sonance.parts");
   if (contents.empty())
     return files;
-  auto dir = first.substr(0, first.find_last_of(L"\\/") + 1);
+  auto sep = first.find_last_of(L"\\/");
+  auto dir = sep == std::wstring::npos ? std::wstring{} : first.substr(0, sep + 1);
+  if (first.size() < dir.size() + 4)
+    return {};
   auto base = first.substr(dir.size(), first.size() - dir.size() - 4);
   std::istringstream lines(contents);
   std::string line;
   while (std::getline(lines, line)) {
+    if (!line.empty() && line.back() == '\r')
+      line.pop_back();
+    if (line.empty())
+      continue;
     auto name = utf8ToWide(line);
     if (name.find_first_of(L"\\/:") != std::wstring::npos ||
         name.find(base + L".part" + std::to_wstring(files.size() + 1)) != 0 || name.size() < 4 ||
@@ -293,8 +300,12 @@ public:
         break;
       samples.insert(samples.end(), chunk.begin(), chunk.end());
     }
-    if (base + samples.size() < end)
-      return false;
+    size_t avail = base + samples.size();
+    if (avail < end) {
+      if (avail <= start || avail - start < 6400)
+        return false;
+      end = avail;
+    }
     out.assign(samples.begin() + (start - base), samples.begin() + (end - base));
     return true;
   }

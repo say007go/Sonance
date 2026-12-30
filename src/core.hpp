@@ -12,6 +12,7 @@
 #include <fstream>
 #include <functional>
 #include <iomanip>
+#include <io.h>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -529,8 +530,9 @@ inline bool recoverRecording(const std::wstring &wav) {
   if (readTextFileW(marker) != "Sonance PCM16")
     return false;
   auto len = getFileSizeW(wav);
-  if (len < 44 || len - 8 > UINT32_MAX || len % 2)
+  if (len < 44 || len - 8 > UINT32_MAX)
     return false;
+  uint64_t validLen = len - (len % 2);
   FILE *f = _wfopen(wav.c_str(), L"r+b");
   if (!f)
     return false;
@@ -538,10 +540,10 @@ inline bool recoverRecording(const std::wstring &wav) {
   const unsigned char fmt[] = {16, 0, 0, 0, 1, 0, 1, 0, 128, 62, 0, 0, 0, 125, 0, 0, 2, 0, 16, 0};
   bool ok = fread(h, 1, 44, f) == 44 && !memcmp(h, "RIFF", 4) && !memcmp(h + 8, "WAVEfmt ", 8) &&
             !memcmp(h + 16, fmt, sizeof fmt) && !memcmp(h + 36, "data", 4);
-  uint32_t riff = uint32_t(len - 8), data = uint32_t(len - 44);
+  uint32_t riff = uint32_t(validLen - 8), data = uint32_t(validLen - 44);
   if (ok)
     ok = !fseek(f, 4, SEEK_SET) && fwrite(&riff, 4, 1, f) == 1 && !fseek(f, 40, SEEK_SET) &&
-         fwrite(&data, 4, 1, f) == 1;
+         fwrite(&data, 4, 1, f) == 1 && (validLen == len || _chsize_s(_fileno(f), (long long)validLen) == 0);
   if (fclose(f))
     ok = false;
   if (ok)

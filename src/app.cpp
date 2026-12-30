@@ -39,7 +39,6 @@ struct App {
   HWND editHwnd = nullptr;
   HFONT editFont = nullptr;
   HBRUSH editBgBrush = nullptr;
-  HICON appIcon = nullptr;
 
   std::wstring exeDir;
   std::wstring configPath;
@@ -242,6 +241,8 @@ struct App {
     std::vector<std::wstring> dirs{current};
     std::string line;
     while (std::getline(index, line)) {
+      if (!line.empty() && line.back() == '\r')
+        line.pop_back();
       auto folder = utf8ToWide(line);
       if (!folder.empty() && folder != current && dirExistsW(folder))
         dirs.push_back(folder);
@@ -276,6 +277,7 @@ struct App {
         draftPath = path;
         SetWindowTextW(editHwnd, text.c_str());
         dirty = true;
+        draftChanged = false;
         break;
       }
     } while (FindNextFileW(h, &fd));
@@ -286,7 +288,7 @@ struct App {
   std::mutex pcmMtx;
   std::condition_variable pcmCv;
   std::queue<std::array<float, 320>> pcmQueue;
-  std::atomic<bool> liveOverrun{false}, analyzing{false};
+  std::atomic<bool> liveOverrun{false}, liveFailed{false}, analyzing{false};
   std::atomic<bool> asrRunning{false};
   std::thread asrThread;
 
@@ -522,7 +524,7 @@ struct App {
   void copyWechat() { copyText(L"say007go", L"已复制微信号：say007go"); }
 
   bool saveTranscriptMd() {
-    if (state == AppState::Importing || preparing)
+    if ((state != AppState::Idle && state != AppState::Done) || preparing)
       return false;
     auto text = readEditTextW();
     if (text.empty()) {
@@ -655,10 +657,12 @@ struct App {
             continue;
         }
         auto tmp = dst + L".incoming." + std::to_wstring(GetTickCount64());
+        std::wstring lowerName = fname;
+        std::transform(lowerName.begin(), lowerName.end(), lowerName.begin(), ::towlower);
         if (getFileSizeW(path) > 0 && CopyFileW(path.c_str(), tmp.c_str(), TRUE)) {
           bool valid = validateModel(tmp, ext, fname);
           if (!valid && (fileExistsW(dst) || scanned.hasRunnableAsr() ||
-                         (ext == L".onnx" && fname.find(L"vad") == std::wstring::npos))) {
+                         (ext == L".onnx" && lowerName.find(L"vad") == std::wstring::npos))) {
             DeleteFileW(tmp.c_str());
             showToast(L"模型未通过试加载，原文件已保留");
             continue;
@@ -1039,6 +1043,10 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       if (wp) {
         gApp->capture.stop();
         gApp->wavWriter.close();
+        for (const auto &p : gApp->wavWriter.parts())
+          DeleteFileW(p.c_str());
+        if (!gApp->preparingStem.empty())
+          DeleteFileW((gApp->preparingStem + L".wav.sonance.parts").c_str());
         gApp->engine.endSession();
       }
       if (gApp->closePending)
@@ -1242,6 +1250,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR cmdLine, int nCmdShow) {
   }
 
   SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+  HRESULT comHr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
 
   App app;
   gApp = &app;
@@ -1253,10 +1262,10 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR cmdLine, int nCmdShow) {
 
   if (!app.d2d.init()) {
     MessageBoxW(nullptr, L"无法初始化 Direct2D / DirectWrite 渲染引擎。", L"声映 Sonance", MB_ICONERROR);
+    if (SUCCEEDED(comHr))
+      CoUninitialize();
     return 1;
   }
-
-  app.appIcon = LoadIconW(hInst, MAKEINTRESOURCEW(101));
 
   WNDCLASSEXW wc{};
   wc.cbSize = sizeof(wc);
@@ -1285,8 +1294,11 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR cmdLine, int nCmdShow) {
   HWND hwnd = CreateWindowExW(0, L"SonanceMainWindow", L"声映 Sonance", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, sx, sy,
                               winW, winH, nullptr, nullptr, hInst, nullptr);
 
-  if (!hwnd)
+  if (!hwnd) {
+    if (SUCCEEDED(comHr))
+      CoUninitialize();
     return 1;
+  }
   ShowWindow(hwnd, isSmoke ? SW_SHOWNOACTIVATE : nCmdShow);
   UpdateWindow(hwnd);
 
@@ -1319,5 +1331,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR cmdLine, int nCmdShow) {
 
   if (hMutex)
     CloseHandle(hMutex);
+  if (SUCCEEDED(comHr))
+    CoUninitialize();
   return 0;
 }
